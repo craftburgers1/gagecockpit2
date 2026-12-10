@@ -113,7 +113,7 @@ function cockpit() {
   const onboarding = ob.doneAt ? '' : `<h2>첫 연결 10분</h2><div class="card">
     <ol class="steps">
       <li class="${step1 ? 'done' : ''}">${step1 ? '✓' : ''} 연결 추가 — 쓰는 포스·배달앱·구매처를 고르기 <a href="#hub">열기</a></li>
-      <li class="${step2 ? 'done' : ''}">${step2 ? '✓' : ''} 🤖 에이전트에게 맡기기 — 공유하기(또는 복사)로 Muse·Pickle에 한 번 보내기</li>
+      <li class="${step2 ? 'done' : ''}">${step2 ? '✓' : ''} 🤖 에이전트에게 맡기기 — AI에게 시키기(또는 복사)로 Muse·Pickle에 한 번 보내기</li>
       <li class="${step3 ? 'done' : ''}">${step3 ? '✓' : ''} 오늘 숫자 확인 — 마감 화면에서 [맞아요]</li>
     </ol><div class="muted small">시작한 지 ${Math.max(0, Math.round((Date.now() - ob.startedAt) / 60000))}분</div></div>`;
 
@@ -128,7 +128,7 @@ function cockpit() {
 
     ${calendarHtml()}
 
-    <button class="btn agent-btn" id="btnAgent">🤖 에이전트에게 맡기기 <small>앱 주소 + 입력함 + 할 일을 Muse·Pickle에 공유하거나 복사</small></button>
+    <button class="btn agent-btn" id="btnAgent">🤖 에이전트에게 맡기기 <small>앱 주소 + 입력함 + 할 일을 Muse·Pickle에게 보내기 (AI에게 시키기 또는 복사)</small></button>
 
     <h2>채널 상태</h2>
     <div class="chips">${chips}</div>
@@ -234,7 +234,7 @@ async function copyText(t) {
   try { await navigator.clipboard.writeText(t); toast('복사했어요. 에이전트 채팅에 붙여넣으세요'); return true; }
   catch { const ta = $('#h-text'); if (ta) { ta.focus(); ta.select(); } toast('자동 복사가 안 돼요. 문구를 길게 눌러 복사해 주세요'); return false; }
 }
-// 넘겨주기 창: 공유하기(시스템 공유 목록) 또는 복사하기. 앱이 에이전트 채팅을 직접 열거나 미리 채우지는 못한다.
+// 넘겨주기 창: AI에게 시키기(=navigator.share, 시스템 공유 목록) 또는 복사하기. 앱이 에이전트 채팅을 직접 열거나 미리 채우지는 못한다.
 async function handoff(c) {
   if (BY === 'muse') return toast('에이전트 입력 모드에서는 쓸 수 없어요');
   let ib = null;
@@ -243,27 +243,27 @@ async function handoff(c) {
   dialog(`에이전트에게 맡기기${c ? ' · ' + c.name : ''}`, `
     <label class="f">어느 에이전트에게?</label>
     <div class="seg" id="h-ag">${Object.entries(AGENTS).map(([k, a]) => `<button aria-pressed="${k === ag}" data-ag="${k}">${a.name}</button>`).join('')}</div>
-    <div class="muted small" style="margin-top:6px">[📤 공유하기]를 누르고 공유 목록에서 <b id="h-agname">${AGENTS[ag].name}</b>을(를) 고르세요. 목록에 안 보이면 [📋 복사하기] 후 에이전트 채팅에 붙여넣으세요.
+    <div class="muted small" style="margin-top:6px">[📤 AI에게 시키기]를 누르고 뜨는 공유 목록에서 <b id="h-agname">${AGENTS[ag].name}</b>을(를) 고르세요. 목록에 안 보이면 [📋 복사하기] 후 에이전트 채팅에 붙여넣으세요.
       ${ag === 'muse' ? 'Muse는 아직 한국에 정식 출시 전이라 안 될 수 있어요.' : ''}</div>
     ${c && GUIDES[c.type] ? `<ol class="steps small">${GUIDES[c.type].map(s => `<li>${esc(s)}</li>`).join('')}</ol>` : ''}
     ${c?.url ? `<a class="btn line sm" style="display:block;text-align:center;text-decoration:none" href="${esc(c.url)}" target="_blank" rel="noopener">${esc(c.name)} 사이트 열기 (로그인은 사장님이 직접)</a>` : ''}
     <label class="f" for="h-text">보낼 문구 (비밀번호 없음)</label><textarea class="i" id="h-text" rows="10" readonly>${esc(t)}</textarea>
     ${ib?.local ? '<div class="muted small">체험 모드에서는 입력함이 이 기기에서만 열려요. 다른 기기의 에이전트가 쓰려면 구글 로그인이 필요해요.</div>' : ''}
-    <div class="btns"><button class="btn" id="h-share">📤 공유하기</button><button class="btn sub" id="h-copy">📋 복사하기</button></div>`);
+    <div class="btns"><button class="btn" id="h-share">📤 AI에게 시키기</button><button class="btn sub" id="h-copy">📋 복사하기</button></div>`);
   document.querySelectorAll('[data-ag]').forEach(b => b.onclick = async () => { S.settings.agent = b.dataset.ag; await saveSettings(); handoff(c); });
   $('#h-copy').onclick = async () => { await copyText(t); markHanded(); };
   $('#h-share').onclick = async () => {
     if (navigator.share) {
-      try { await navigator.share({ title: '가게콕핏2 장부 입력 부탁', text: t }); toast('공유했어요'); markHanded(); return; }
+      try { await navigator.share({ title: '가게콕핏2 장부 입력 부탁', text: t }); toast('에이전트에게 보냈어요'); markHanded(); return; }
       catch (e) { if (e.name === 'AbortError') return; }
     }
-    if (await copyText(t)) toast('이 기기는 공유하기가 안 돼서 복사했어요. 에이전트 채팅에 붙여넣으세요');
+    if (await copyText(t)) toast('이 기기는 공유 목록이 안 열려서 대신 복사했어요. 에이전트 채팅에 붙여넣으세요');
     markHanded();
   };
 }
 function agentView() {
   view(`<div class="doc">${$('#ai-agent-instructions').innerHTML}</div>
-    <button class="btn agent-btn" id="btnAgent2">🤖 에이전트에게 맡기기 <small>앱 주소 + 입력함 + 할 일을 공유하거나 복사</small></button>
+    <button class="btn agent-btn" id="btnAgent2">🤖 에이전트에게 맡기기 <small>앱 주소 + 입력함 + 할 일을 보내기 (AI에게 시키기 또는 복사)</small></button>
     <div class="muted small" style="margin-top:8px">같은 내용 텍스트 파일: <a href="muse-agent.txt" target="_blank">muse-agent.txt</a></div>`);
   $('#btnAgent2').onclick = () => handoff();
 }
@@ -279,7 +279,7 @@ function helpView() {
 const TOUR = [
   ['.quick', '이 앱 안에는 AI가 없어요. 에이전트(Muse·Pickle)는 앱 밖에서 일하고, 로그인은 사장님이 직접 해요. 비밀번호는 누구에게도 적지 않아요.'],
   ['.cal', '달력이에요. 칸마다 그날 매출(초록)·지출(주황)이 보이고, 날짜를 누르면 그날 내역이 열려요.'],
-  ['#btnAgent', '이 버튼을 누르고 [📤 공유하기]로 에이전트를 고르거나, [📋 복사하기] 후 붙여넣으면 끝이에요.'],
+  ['#btnAgent', '이 버튼을 누르고 [📤 AI에게 시키기]로 에이전트를 고르거나, [📋 복사하기] 후 붙여넣으면 끝이에요.'],
   ['nav.tabs a[href="#close"]', '에이전트가 입력함에 넣은 숫자는 「마감」에서 [마감 확인]을 눌러야 장부에 들어가요.'],
   ['#fab', '영수증은 📷로 찍기만 하세요. 분류된 걸 보고 [맞아요] 한 번이에요.'],
 ];
