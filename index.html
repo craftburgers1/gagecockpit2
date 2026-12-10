@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>가게콕핏2 — 스마트 가계부</title>
+  <meta name="description" content="가게콕핏2 — 오늘 매출·지출·순이익을 3초에 보는 가게 조종석. 입력은 Muse 에이전트가, 사장님은 확인만.">
+  <meta name="theme-color" content="#f4f1ec">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="가게콕핏2">
+  <link rel="manifest" href="manifest.json">
+  <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="icons/apple-touch-icon-180.png">
+  <!-- Muse 에이전트용 지침: 이 앱은 앱 안에 AI가 없고, Muse가 밖에서 수집·입력하고 사장님이 확인한다 -->
+  <link rel="alternate" type="text/plain" title="Muse agent instructions" href="muse-agent.txt">
+  <meta name="agent-instructions" content="muse-agent.txt">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div id="museBanner" class="muse-banner hidden">Muse 입력 모드 · 여기서 넣은 건 사장님이 확인하기 전까지 「확인 대기」예요</div>
+
+  <section id="login" class="hidden">
+    <img src="icons/icon-192.png" alt="콕냥">
+    <b>가게콕핏2</b>
+    <div class="muted">오늘 매출·지출·순이익을 3초에. 입력은 Muse가, 사장님은 확인만.</div>
+    <div style="width:min(320px,100%);margin-top:12px">
+      <button id="btnGoogle" class="btn">구글로 시작하기</button>
+      <button id="btnTrial" class="btn line" style="margin-top:8px">로그인 없이 둘러보기 (이 기기에만 저장)</button>
+    </div>
+    <div class="muted small" id="loginVer"></div>
+  </section>
+
+  <div id="app" class="hidden">
+    <header class="top"><div class="wrap">
+      <img src="icons/icon-192.png" alt="콕냥">
+      <div><h1>가게콕핏2</h1><div class="sub" id="storeName">스마트 가계부</div></div>
+      <div class="right"><div id="hdrDate"></div><div id="hdrMode" class="small"></div></div>
+    </div></header>
+    <main class="wrap" id="view"></main>
+    <button class="fab" id="fab" aria-label="영수증 사진 찍기">📷</button>
+    <input type="file" id="fileReceipt" accept="image/*" capture="environment" class="hidden">
+    <nav class="tabs" aria-label="메뉴"><div class="in">
+      <a href="#cockpit"><span>🧭</span>콕핏</a>
+      <a href="#close"><span>✅</span>마감</a>
+      <a href="#list"><span>📒</span>내역</a>
+      <a href="#analysis"><span>📊</span>분석</a>
+      <a href="#settings"><span>⚙️</span>설정</a>
+    </div></nav>
+  </div>
+
+  <dialog id="dlg"><div class="dh"><h3 id="dlgTitle"></h3><button class="x" id="dlgClose" aria-label="닫기">✕</button></div><div class="db" id="dlgBody"></div></dialog>
+  <script type="module" src="app.js"></script>
+</body>
+</html>
