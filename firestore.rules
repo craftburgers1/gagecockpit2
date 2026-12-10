@@ -5,5 +5,37 @@ service cloud.firestore {
     match /users/{uid}/{document=**} {
       allow read, write: if request.auth != null && request.auth.uid == uid;
     }
+
+    // v2.2 에이전트 입력함: 사장님이 만들고(기한 최대 2일), 에이전트는 주소(코드)를 아는 동안 '넣기'만 한다
+    match /inboxes/{code} {
+      function mine() { return request.auth != null && resource.data.uid == request.auth.uid; }
+      allow get: if code.size() >= 12;
+      allow list: if mine();
+      allow create: if request.auth != null && request.resource.data.uid == request.auth.uid
+        && request.resource.data.closed == false
+        && request.resource.data.expiresAt is timestamp
+        && request.resource.data.expiresAt < request.time + duration.value(2, 'd');
+      allow update: if mine() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['closed']);
+      allow delete: if mine();
+
+      match /items/{item} {
+        function box() { return get(/databases/$(database)/documents/inboxes/$(code)).data; }
+        function owner() { return request.auth != null && box().uid == request.auth.uid; }
+        function open() { return box().closed == false && box().expiresAt > request.time; }
+        function d() { return request.resource.data; }
+        allow read: if owner() || open();
+        allow create: if open()
+          && d().keys().hasOnly(['id', 'date', 'kind', 'scope', 'category', 'salesType', 'amount', 'conn', 'source', 'memo', 'createdAt'])
+          && d().id == item
+          && d().kind in ['sales', 'expense']
+          && d().scope in ['store', 'personal']
+          && d().amount is int && d().amount > 0 && d().amount < 1000000000
+          && d().date is string && d().date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+          && d().memo is string && d().memo.size() <= 200
+          && d().createdAt == request.time;
+        allow update: if false;        // 에이전트도 사장님도 고치지 않는다(받거나 거절만)
+        allow delete: if owner();      // 마감 확인(장부로 옮김) 또는 거절
+      }
+    }
   }
 }

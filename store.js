@@ -59,3 +59,52 @@ export async function getImg(id) {
   return s.exists() ? s.data().img : null;
 }
 export const modeLabel = () => useFb() ? '클라우드 저장' : '체험 모드 · 이 기기에만 저장';
+
+// ───────── v2.2 에이전트 입력함: 쓰기 전용·기한 있는 주소. 에이전트는 로그인 없이 '넣기'만 ─────────
+// Firestore: inboxes/{code} = { uid, expiresAt, closed, conns }, inboxes/{code}/items/{id}. 규칙은 firestore.rules
+const INBOX_KEY = code => 'gc2_inbox_' + code;
+export async function createInbox(conns, hours = 24) {
+  const code = Array.from(crypto.getRandomValues(new Uint8Array(12)), b => 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[b % 32]).join('');
+  const expiresAt = Date.now() + hours * 3600e3;
+  if (!useFb()) { local.set(INBOX_KEY(code), { meta: { expiresAt, closed: false, conns, local: true }, items: {} }); return { code, expiresAt }; }
+  await fb.F.setDoc(fb.F.doc(fb.db, 'inboxes', code), { uid, expiresAt: fb.F.Timestamp.fromMillis(expiresAt), closed: false, conns });
+  return { code, expiresAt };
+}
+export async function closeInbox(code) {
+  if (!useFb()) { const b = local.get(INBOX_KEY(code), null); if (b) { b.meta.closed = true; local.set(INBOX_KEY(code), b); } return; }
+  await fb.F.updateDoc(fb.F.doc(fb.db, 'inboxes', code), { closed: true });
+}
+// 사장님 쪽: 내 입력함들에 들어온 항목 전부
+export async function myInboxItems() {
+  if (!useFb()) {
+    const out = [];
+    for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (!k.startsWith('gc2_inbox_')) continue;
+      const b = local.get(k, null); for (const it of Object.values(b?.items || {})) out.push({ ...it, inbox: k.slice(10) }); }
+    return out;
+  }
+  const snap = await fb.F.getDocs(fb.F.query(fb.F.collection(fb.db, 'inboxes'), fb.F.where('uid', '==', uid)));
+  const lists = await Promise.all(snap.docs.map(async d => (await fb.F.getDocs(fb.F.collection(fb.db, 'inboxes', d.id, 'items'))).docs.map(x => ({ ...x.data(), inbox: d.id }))));
+  return lists.flat();
+}
+export async function delInboxItem(code, id) {
+  if (!useFb()) { const b = local.get(INBOX_KEY(code), null); if (b) { delete b.items[id]; local.set(INBOX_KEY(code), b); } return; }
+  await fb.F.deleteDoc(fb.F.doc(fb.db, 'inboxes', code, 'items', id));
+}
+// 에이전트 쪽(로그인 없음): 입력함 열기·넣기·이 입력함에 넣은 것 보기
+export async function agentInbox(code) {
+  const lb = local.get(INBOX_KEY(code), null);
+  if (lb) return { meta: lb.meta, items: Object.values(lb.items) };
+  if (!hasFirebase) return null;
+  if (!fb) await initFirebase(() => {});
+  const m = await fb.F.getDoc(fb.F.doc(fb.db, 'inboxes', code));
+  if (!m.exists()) return null;
+  const meta = { ...m.data(), expiresAt: m.data().expiresAt.toMillis() };
+  let items = [];
+  try { items = (await fb.F.getDocs(fb.F.collection(fb.db, 'inboxes', code, 'items'))).docs.map(d => d.data()); } catch { /* 기한 지남 */ }
+  return { meta, items };
+}
+export async function agentPut(code, item) {
+  const lb = local.get(INBOX_KEY(code), null);
+  if (lb) { lb.items[item.id] = { ...item, createdAt: Date.now() }; return local.set(INBOX_KEY(code), lb); }
+  await fb.F.setDoc(fb.F.doc(fb.db, 'inboxes', code, 'items', item.id), { ...item, createdAt: fb.F.serverTimestamp() });
+}
