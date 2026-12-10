@@ -1,0 +1,42 @@
+// node test.mjs — 계산 규칙 자체 점검 (알려진 문제 재발 방지)
+import assert from 'node:assert/strict';
+import * as L from './logic.js';
+
+// LED 는 식자재가 아니다 (12/9 LED 오분류)
+assert.equal(L.suggestCat('LED 전구 2개'), '비품·설비');
+assert.equal(L.misclassified({ kind: 'expense', category: '식자재', memo: 'LED 조명' }), true);
+assert.equal(L.misclassified({ kind: 'expense', category: '식자재', memo: '양파 10kg' }), false);
+
+// 고정비: 같은 달 두 번 불러도 1건, 이름에 '(지난달 복사)' 같은 꼬리 없음
+const tpl = [{ id: 'rent', name: '가게 임대료', category: '임대·관리비', amount: 1500000, day: 31 }];
+const first = L.fixedEntriesFor(tpl, '2026-02', new Set());
+assert.equal(first.length, 1);
+assert.equal(first[0].date, '2026-02-28');
+assert.equal(first[0].memo, '가게 임대료');
+assert.equal(L.fixedEntriesFor(tpl, '2026-02', new Set(first.map(e => e.id))).length, 0);
+
+// 월 목록 중복 없음
+assert.deepEqual(L.monthList([{ date: '2026-12-01' }, { date: '2026-12-09' }, { date: '2026-11-03' }], '2026-12'), ['2026-12', '2026-11']);
+
+// 오늘 실제 vs 앞으로 나갈 고정비 분리, 확인 대기는 실제에 안 들어감
+const today = '2026-12-10';
+const E = [
+  { id: 1, date: today, kind: 'sales', amount: 300000, status: 'confirmed', salesType: 'hall' },
+  { id: 2, date: today, kind: 'sales', amount: 99999, status: 'pending', salesType: 'delivery' },
+  { id: 3, date: today, kind: 'expense', category: '식자재', amount: 50000, status: 'confirmed', scope: 'store' },
+  { id: 4, date: today, kind: 'expense', category: '생활비', amount: 20000, status: 'confirmed', scope: 'personal' },
+  { id: 5, date: '2026-12-25', kind: 'expense', category: '임대·관리비', amount: 1500000, status: 'confirmed', scope: 'store', fixedTpl: 'rent' },
+];
+assert.deepEqual(L.dayTotals(E, today, today), { sales: 300000, expense: 50000, net: 250000, personal: 20000 });
+assert.equal(L.monthTotals(E, '2026-12', today).expense, 50000);
+
+// 과거 2개월 미만이면 예측 없음
+assert.equal(L.forecast(E, today), null);
+const withHistory = E.concat([{ date: '2026-11-05', kind: 'sales', amount: 1, status: 'confirmed' }, { date: '2026-10-05', kind: 'sales', amount: 1, status: 'confirmed' }]);
+const f = L.forecast(withHistory, today);
+assert.equal(f.sales, 930000); // 300000 / 10일 * 31일
+assert.equal(f.expense, 50000 / 10 * 31 + 1500000);
+
+// 매출 합계는 구분 기준
+assert.deepEqual(L.salesByType(E.filter(e => e.status === 'confirmed')), { hall: 300000 });
+console.log('ok — 모든 점검 통과');

@@ -1,0 +1,509 @@
+// 가게콕핏2 화면. 앱 안에는 AI가 없다: 숫자 수집·입력·분류는 밖의 Muse 에이전트가, 사장님은 확인만.
+import * as L from './logic.js';
+import * as DB from './store.js';
+
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const won = n => (Math.round(Number(n) || 0)).toLocaleString('ko-KR') + '원';
+const signed = n => `<span class="${n < 0 ? 'minus' : 'plus'}">${n < 0 ? '−' : ''}${won(Math.abs(n))}</span>`;
+const TODAY = () => L.ymd(new Date());
+const md = d => `${Number(d.slice(5, 7))}/${Number(d.slice(8))}`;
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+const BY = new URLSearchParams(location.search).get('by') === 'muse' ? 'muse' : 'owner';
+const ORIGIN = location.origin + location.pathname.replace(/[^/]*$/, '');
+
+const DEFAULT_SETTINGS = () => ({ storeName: '', connections: [], fixed: [], customCats: [], pays: ['카드', '현금', '계좌이체'],
+  notifyTime: '22:00', closed: {}, onboard: { startedAt: Date.now(), museCopied: false, doneAt: null } });
+let S = { entries: [], settings: DEFAULT_SETTINGS() };
+let listMonth = null, listFilter = 'all', closeDate = null, listMode = 'list';
+
+function toast(msg) { document.querySelectorAll('.toast').forEach(x => x.remove()); const t = document.createElement('div'); t.className = 'toast'; t.textContent = msg; document.body.appendChild(t); setTimeout(() => t.remove(), 2200); }
+const conn = id => S.settings.connections.find(c => c.id === id);
+const connName = id => conn(id)?.name || '';
+const cats = () => L.allCats(S.settings.customCats);
+
+async function save(e) { const i = S.entries.findIndex(x => x.id === e.id); if (i >= 0) S.entries[i] = e; else S.entries.push(e); await DB.putEntry(e); }
+async function remove(id) { S.entries = S.entries.filter(e => e.id !== id); await DB.delEntry(id); }
+async function saveSettings() { await DB.saveSettings(S.settings); }
+
+// ───────── 시작 ─────────
+async function boot() {
+  $('#loginVer').textContent = 'v' + L.VERSION;
+  if (BY === 'muse') $('#museBanner').classList.remove('hidden');
+  $('#btnTrial').onclick = () => { localStorage.setItem('gc2_mode', 'trial'); start(); };
+  $('#btnGoogle').onclick = async () => { try { await DB.signIn(); } catch (e) { alert('로그인에 실패했어요: ' + (e.code || e.message)); } };
+  if (!DB.hasFirebase) { $('#btnGoogle').disabled = true; $('#btnGoogle').textContent = '구글 로그인 준비 중 (Firebase 연결 전)'; }
+  if (DB.hasFirebase) {
+    await DB.initFirebase(u => { if (u) start(); else if (localStorage.getItem('gc2_mode') !== 'trial') showLogin(); });
+  }
+  if (localStorage.getItem('gc2_mode') === 'trial') start();
+  else if (!DB.hasFirebase) showLogin();
+}
+function showLogin() { $('#login').classList.remove('hidden'); $('#app').classList.add('hidden'); }
+let started = false;
+async function start() {
+  $('#login').classList.add('hidden'); $('#app').classList.remove('hidden');
+  const d = await DB.loadAll();
+  S.entries = d.entries; S.settings = Object.assign(DEFAULT_SETTINGS(), d.settings || {});
+  if (!d.settings) await saveSettings();
+  await ensureFixed();
+  $('#hdrMode').textContent = DB.modeLabel();
+  if (!started) { started = true; addEventListener('hashchange', route); setInterval(checkNotify, 60000); }
+  route();
+}
+// 이번 달 고정비를 템플릿에서 한 번만 만든다(정해진 id라 중복 없음)
+async function ensureFixed() {
+  const ym = L.ymOf(TODAY());
+  const missing = L.fixedEntriesFor(S.settings.fixed, ym, new Set(S.entries.map(e => e.id)));
+  for (const e of missing) await save(e);
+}
+
+function route() {
+  const r = (location.hash || '#cockpit').slice(1);
+  const views = { cockpit, close: closeView, list: listView, analysis, settings, hub, receipts };
+  (views[r] || cockpit)();
+  const tab = { hub: 'cockpit', receipts: 'list' }[r] || r;
+  document.querySelectorAll('nav.tabs a').forEach(a => a.setAttribute('aria-current', a.getAttribute('href') === '#' + tab ? 'page' : 'false'));
+  $('#storeName').textContent = S.settings.storeName || '스마트 가계부';
+  $('#hdrDate').textContent = new Date().toLocaleDateString('ko-KR', { month: 'long', day: 'numeric', weekday: 'short' });
+  scrollTo(0, 0);
+}
+const view = html => { $('#view').innerHTML = html; };
+
+// ───────── 콕핏(홈): 오늘 숫자 → 채널 상태 → 이상 징후 → 앞으로 나갈 고정비 → 월말 예측 ─────────
+function cockpit() {
+  const today = TODAY(), t = L.dayTotals(S.entries, today, today);
+  const pendingToday = S.entries.filter(e => e.date === today && e.status === 'pending');
+  const chips = S.settings.connections.map(c => {
+    const es = S.entries.filter(e => e.conn === c.id && e.date === today);
+    const st = es.some(e => e.status === 'confirmed') ? 'ok' : es.length ? 'wait' : '';
+    return `<a class="chip ${st}" href="#hub" data-c="${c.id}"><i></i>${esc(c.name)}</a>`;
+  }).join('') + `<a class="chip add" href="#hub">＋ 연결 추가</a>`;
+
+  const alerts = [];
+  const pend = S.entries.filter(e => e.status === 'pending');
+  if (pend.length) alerts.push(['📝', `Muse 입력 확인 대기 ${pend.length}건`, '#list?pending']);
+  const rc = S.entries.filter(e => e.status === 'receipt').length;
+  if (rc) alerts.push(['📷', `분류 기다리는 영수증 ${rc}장 — 뮤즈에게 맡기기`, '#receipts']);
+  const mis = S.entries.filter(e => L.ymOf(e.date) === L.ymOf(today) && L.misclassified(e));
+  if (mis.length) alerts.push(['🔎', `분류 확인 필요 ${mis.length}건 (예: ${esc(mis[0].memo)} → ${L.suggestCat(mis[0].memo)}?)`, '#list?check']);
+  const y = L.ymd(new Date(Date.now() - 864e5));
+  if (S.entries.some(e => e.date === y && e.kind === 'sales') && !S.settings.closed[y]) alerts.push(['⏰', `어제(${md(y)}) 마감 확인을 안 했어요`, '#close?' + y]);
+  for (const s of L.spikes(S.entries, today)) alerts.push(['📈', `${s.category} 지출이 지난 2개월 평균의 ${(s.now / s.avg).toFixed(1)}배`, '#analysis']);
+
+  const upcoming = S.entries.filter(e => e.fixedTpl && e.date > today && L.ymOf(e.date) === L.ymOf(today)).sort((a, b) => a.date.localeCompare(b.date));
+  const fc = L.forecast(S.entries, today);
+  const recordedDays = new Set(S.entries.filter(e => e.status === 'confirmed' && e.date <= today && !e.fixedTpl).map(e => e.date)).size;
+
+  const ob = S.settings.onboard;
+  const step1 = S.settings.connections.length > 0, step2 = ob.museCopied, step3 = S.entries.some(e => e.kind === 'sales' && e.status === 'confirmed');
+  if (step1 && step2 && step3 && !ob.doneAt) { ob.doneAt = Date.now(); saveSettings(); }
+  const onboarding = ob.doneAt ? '' : `<h2>첫 연결 10분</h2><div class="card">
+    <ol class="steps">
+      <li class="${step1 ? 'done' : ''}">${step1 ? '✓' : ''} 연결 추가 — 쓰는 포스·배달앱·구매처를 고르기 <a href="#hub">열기</a></li>
+      <li class="${step2 ? 'done' : ''}">${step2 ? '✓' : ''} 뮤즈에게 맡기기 — 안내 문구를 Muse에게 붙여 넣기</li>
+      <li class="${step3 ? 'done' : ''}">${step3 ? '✓' : ''} 오늘 숫자 확인 — 마감 화면에서 [맞아요]</li>
+    </ol><div class="muted small">시작한 지 ${Math.max(0, Math.round((Date.now() - ob.startedAt) / 60000))}분</div></div>`;
+
+  view(`
+    <div class="today" aria-label="오늘 숫자">
+      <div class="k"><b>오늘 매출</b><span>${won(t.sales)}</span></div>
+      <div class="k"><b>오늘 지출</b><span>${won(t.expense)}</span></div>
+      <div class="k net"><b>오늘 순이익</b><span>${signed(t.net)}</span></div>
+    </div>
+    <div class="today-note">확정된 오늘 실제 금액만${pendingToday.length ? ` · 확인 대기 ${pendingToday.length}건 ${won(L.sum(pendingToday))} 별도` : ''}${t.personal ? ` · 개인 생활비 ${won(t.personal)} 별도` : ''}</div>
+
+    <h2>채널 상태</h2>
+    <div class="chips">${chips}</div>
+    <div class="muted small" style="margin-top:6px">초록 = 오늘 확정 · 노랑 = 확인 대기 · 회색 = 오늘 아직 없음</div>
+
+    <h2>확인할 것</h2>
+    ${alerts.slice(0, 3).map(a => `<a class="alert" href="${a[2]}" style="text-decoration:none;color:inherit"><span>${a[0]}</span><span>${a[1]}</span></a>`).join('') || '<div class="alert ok">✓ 지금은 이상 없어요</div>'}
+
+    ${onboarding}
+
+    <h2>앞으로 나갈 고정비 <span class="muted">(이번 달 · 오늘 숫자와 별도)</span></h2>
+    <div class="card list">${upcoming.map(e => `<div class="it"><div class="d">${md(e.date)}</div><div class="c"><b>${esc(e.memo)}</b><small>${esc(e.category)}</small></div><div class="a">${won(e.amount)}</div></div>`).join('')
+      || `<div class="muted">이번 달 남은 고정비가 없어요. <a href="#settings">설정 → 고정비</a>에서 등록해요.</div>`}
+      ${upcoming.length ? `<div class="it"><div class="c"><b>합계</b></div><div class="a">${won(L.sum(upcoming))}</div></div>` : ''}</div>
+
+    <h2>월말 예측</h2>
+    <div class="card">${fc ? `<div class="row"><div class="grow">예상 매출</div><b>${won(fc.sales)}</b></div>
+      <div class="row"><div class="grow">예상 지출 (고정비 포함)</div><b>${won(fc.expense)}</b></div>
+      <div class="row"><div class="grow">예상 순이익</div><b>${signed(fc.net)}</b></div><div class="muted small">지금까지의 하루 평균으로 계산한 추정이에요.</div>`
+      : `<b>과거 데이터 부족</b><div class="muted">지난 2개월 기록이 쌓이면 월말 예측을 보여 드려요. 지금 기록된 날: ${recordedDays}일</div>`}</div>
+  `);
+}
+
+// ───────── 마감: 채널별 금액(Muse가 미리 채움) → 합계 자동 → 확인 1번 ─────────
+function closeView() {
+  const q = location.hash.split('?')[1];
+  closeDate = /^\d{4}-\d{2}-\d{2}$/.test(q || '') ? q : (closeDate || TODAY());
+  const d = closeDate, today = TODAY();
+  const salesConns = S.settings.connections.filter(c => c.side === 'sales');
+  const ofDay = S.entries.filter(e => e.date === d && e.status !== 'receipt');
+  const rows = salesConns.map(c => {
+    const es = ofDay.filter(e => e.kind === 'sales' && e.conn === c.id);
+    const pending = es.some(e => e.status === 'pending');
+    const src = es.length ? (es.some(e => e.by === 'muse') ? 'Muse 입력' : '직접 입력') : '아직 없음';
+    return `<div class="it"><div class="c"><b>${esc(c.name)}</b> <span class="tag">${L.SALES_TYPES[c.salesType] || '홀'}</span>
+      <small>${src}${pending ? ' · <span class="tag wait">확인 대기</span>' : ''}</small></div>
+      <input class="i" style="width:130px;text-align:right" inputmode="numeric" data-conn="${c.id}" id="close-${c.id}" aria-label="${esc(c.name)} 매출" value="${es.length ? L.sum(es) : ''}" placeholder="0"></div>`;
+  }).join('');
+  const other = ofDay.filter(e => e.kind === 'sales' && !conn(e.conn));
+  const daySales = ofDay.filter(e => e.kind === 'sales');
+  const byType = L.salesByType(daySales);
+  const exp = ofDay.filter(e => e.kind === 'expense');
+  const pend = ofDay.filter(e => e.status === 'pending');
+  view(`
+    <h2>하루 1번 마감 확인</h2>
+    <div class="row"><input type="date" class="i" id="closeDate" value="${d}" max="${today}"><span class="tag ${S.settings.closed[d] ? '' : 'wait'}">${S.settings.closed[d] ? '마감 완료' : '마감 전'}</span></div>
+    <div class="card list">${rows || '<div class="muted">매출 연결이 없어요. <a href="#hub">연결 추가</a>에서 포스·배달앱을 골라 주세요.</div>'}
+      ${other.length ? `<div class="it"><div class="c"><b>연결 없는 매출</b><small>${other.length}건</small></div><div class="a">${won(L.sum(other))}</div></div>` : ''}
+    </div>
+    <div class="card">
+      ${Object.entries(L.SALES_TYPES).map(([k, v]) => byType[k] ? `<div class="row"><div class="grow muted">${v}</div><span>${won(byType[k])}</span></div>` : '').join('')}
+      <div class="row" style="margin-top:6px"><div class="grow"><b>매출 합계 (자동 계산)</b></div><b id="closeTotal">${won(L.sum(daySales))}</b></div>
+      <div class="row"><div class="grow muted">지출 (가게)</div><span>${won(L.sum(exp.filter(e => e.scope !== 'personal')))}</span></div>
+      <div class="muted small" style="margin-top:6px">일일 총매출은 따로 입력하지 않아요. 채널 합계와 이중으로 잡히기 때문이에요.</div>
+    </div>
+    ${pend.length ? `<h3>이 날 확인 대기 ${pend.length}건</h3><div class="card list">${pend.map(itemRow).join('')}</div>` : ''}
+    <button class="btn" id="btnClose">${md(d)} 마감 확인${pend.length ? ` (대기 ${pend.length}건 함께 확정)` : ''}</button>
+    <button class="btn line" style="margin-top:8px" id="btnAddDay">＋ 이 날 매출·지출 직접 추가</button>
+  `);
+  $('#closeDate').onchange = e => { location.hash = '#close?' + e.target.value; };
+  document.querySelectorAll('[data-conn]').forEach(inp => inp.onchange = async () => {
+    const amount = Number(inp.value.replace(/[^\d]/g, '')) || 0, c = conn(inp.dataset.conn);
+    const es = S.entries.filter(e => e.date === d && e.kind === 'sales' && e.conn === c.id);
+    // 채널 한 줄 = 그 날 그 채널 금액 하나. 여러 건이면 하나로 합쳐 고친 금액으로.
+    for (const e of es.slice(1)) await remove(e.id);
+    if (amount === 0 && es[0]) await remove(es[0].id);
+    else if (amount) await save({ ...(es[0] || { id: uid(), date: d, kind: 'sales', conn: c.id, salesType: c.salesType || 'hall', scope: 'store', memo: '' }),
+      amount, category: L.SALES_TYPES[c.salesType] || '홀', status: BY === 'muse' ? 'pending' : 'confirmed', by: BY });
+    closeView();
+  });
+  $('#btnClose').onclick = async () => {
+    if (BY === 'muse') return toast('마감 확인은 사장님만 누를 수 있어요');
+    for (const e of pend) await save({ ...e, status: 'confirmed' });
+    S.settings.closed[d] = true; await saveSettings();
+    toast(`${md(d)} 마감 완료 — 매출 ${won(L.sum(S.entries.filter(e => e.date === d && e.kind === 'sales' && e.status === 'confirmed')))}`);
+    closeView();
+  };
+  $('#btnAddDay').onclick = () => openEntry(null, { date: d });
+}
+
+// ───────── 내역 ─────────
+function itemRow(e) {
+  const c = e.kind === 'sales' ? (L.SALES_TYPES[e.salesType] || '홀') + ' 매출' : e.category || '분류 전';
+  const tags = (e.status === 'pending' ? '<span class="tag wait">확인 대기</span>' : '') + (e.status === 'receipt' ? '<span class="tag wait">분류 전</span>' : '')
+    + (e.scope === 'personal' ? '<span class="tag p">개인</span>' : '') + (e.by === 'muse' ? '<span class="tag">Muse</span>' : '') + (e.fixedTpl ? '<span class="tag">고정비</span>' : '') + (e.date > TODAY() ? '<span class="tag">예정</span>' : '')
+    + (L.misclassified(e) ? `<span class="tag wait">분류 확인: ${L.suggestCat(e.memo)}?</span>` : '');
+  const item = (e.memo || '').trim().split(/\s+/)[0];
+  const cheap = e.kind === 'expense' && L.LOWEST_PRICE_CATS.includes(e.category) && item
+    ? `<a class="ib" href="https://www.coupang.com/np/search?q=${encodeURIComponent(item)}" target="_blank" rel="noopener" title="쿠팡 최저가 검색">🛒</a>` : '';
+  return `<div class="it"><div class="d">${md(e.date)}</div><div class="c"><b>${esc(c)}</b>${tags}<small>${esc([connName(e.conn), e.memo, e.pay].filter(Boolean).join(' · '))}</small></div>
+    <div class="a ${e.kind === 'sales' ? 'plus' : ''}">${e.kind === 'sales' ? '+' : '−'}${won(e.amount)}</div>${cheap}
+    ${e.status === 'pending' && BY !== 'muse' ? `<button class="ib" data-ok="${e.id}">맞아요</button>` : ''}<button class="ib" data-edit="${e.id}" aria-label="수정">✏️</button></div>`;
+}
+function bindRows() {
+  document.querySelectorAll('[data-edit]').forEach(b => b.onclick = () => openEntry(S.entries.find(e => e.id === b.dataset.edit)));
+  document.querySelectorAll('[data-ok]').forEach(b => b.onclick = async () => { const e = S.entries.find(x => x.id === b.dataset.ok); await save({ ...e, status: 'confirmed' }); toast('확정했어요'); route(); });
+}
+function listView() {
+  const q = location.hash.split('?')[1];
+  if (q === 'pending' || q === 'check') listFilter = q;
+  const months = L.monthList(S.entries, L.ymOf(TODAY()));
+  if (!months.includes(listMonth)) listMonth = months[0];
+  let es = S.entries.filter(e => L.ymOf(e.date) === listMonth && e.status !== 'receipt');
+  const F = { all: () => true, sales: e => e.kind === 'sales', store: e => e.kind === 'expense' && e.scope !== 'personal', personal: e => e.scope === 'personal',
+    pending: e => e.status === 'pending', check: e => L.misclassified(e) };
+  es = es.filter(F[listFilter] || F.all).sort((a, b) => b.date.localeCompare(a.date));
+  const rc = S.entries.filter(e => e.status === 'receipt').length;
+  const btn = (k, t) => `<button aria-pressed="${listFilter === k}" data-f="${k}">${t}</button>`;
+  view(`
+    <h2>내역</h2>
+    <div class="row"><select class="i grow" id="month">${months.map(m => `<option ${m === listMonth ? 'selected' : ''} value="${m}">${m.replace('-', '년 ')}월</option>`).join('')}</select>
+      <button class="btn sm" id="btnAdd">＋ 추가</button></div>
+    <div class="seg" style="margin-top:8px">${btn('all', '전체')}${btn('sales', '매출')}${btn('store', '가게')}${btn('personal', '개인')}${btn('pending', '대기')}</div>
+    ${rc ? `<a class="alert" href="#receipts" style="text-decoration:none;color:inherit;margin-top:10px">📷 영수증함: 분류 기다리는 사진 ${rc}장</a>` : `<a class="muted small" href="#receipts" style="display:block;margin-top:10px">📷 영수증함 열기</a>`}
+    <div class="seg" style="margin-top:10px"><button aria-pressed="${listMode === 'list'}" data-m="list">읽기 쉬운 내역</button><button aria-pressed="${listMode === 'journal'}" data-m="journal">복식 장부</button></div>
+    ${listMode === 'list' ? `<div class="card list">${es.map(itemRow).join('') || '<div class="muted">이 달 기록이 없어요.</div>'}</div>`
+      : `<div class="notice">간소화한 복식 장부예요. 세무 신고용이 아니에요. 신고는 세무사·홈택스 자료를 쓰세요.</div>
+         <div class="card" style="overflow-x:auto"><table class="j"><tr><th>날짜</th><th>차변</th><th>대변</th><th class="right">금액</th></tr>
+         ${es.filter(e => e.status === 'confirmed').map(e => { const j = L.journal(e); return `<tr><td>${md(e.date)}</td><td>${esc(j.debit)}</td><td>${esc(j.credit)}</td><td class="n">${won(j.amount)}</td></tr>`; }).join('')}</table></div>`}
+  `);
+  $('#month').onchange = e => { listMonth = e.target.value; listView(); };
+  document.querySelectorAll('[data-f]').forEach(b => b.onclick = () => { listFilter = b.dataset.f; history.replaceState(null, '', '#list'); listView(); });
+  document.querySelectorAll('[data-m]').forEach(b => b.onclick = () => { listMode = b.dataset.m; listView(); });
+  $('#btnAdd').onclick = () => openEntry();
+  bindRows();
+}
+
+// ───────── 입력/수정 시트 (사장님·Muse 공용. Muse가 넣으면 '확인 대기') ─────────
+function openEntry(e, preset = {}) {
+  const isNew = !e;
+  e = e ? { ...e } : { id: uid(), date: TODAY(), kind: 'expense', scope: 'store', category: '', amount: 0, memo: '', pay: '', ...preset };
+  let catTouched = !!e.category;
+  const C = cats();
+  const render = () => {
+    const side = e.kind === 'sales' ? 'sales' : 'expense';
+    const cs = S.settings.connections.filter(c => c.side === side);
+    const catOpts = e.scope === 'personal' ? C.personal : [...C.variable, ...C.fixed];
+    dialog(isNew ? (BY === 'muse' ? 'Muse 입력' : '직접 추가') : '내역 수정', `
+      ${e.status === 'receipt' || e.receipt ? `<img class="receipt-img" id="rImg" alt="영수증 사진">` : ''}
+      <label class="f">구분</label><div class="seg" id="f-kind"><button aria-pressed="${e.kind === 'sales'}" data-k="sales">매출</button><button aria-pressed="${e.kind === 'expense'}" data-k="expense">지출</button></div>
+      <label class="f" for="f-date">날짜</label><input class="i" type="date" id="f-date" value="${e.date}">
+      <label class="f" for="f-conn">연결 (어디서)</label><select class="i" id="f-conn"><option value="">선택 안 함</option>${cs.map(c => `<option value="${c.id}" ${c.id === e.conn ? 'selected' : ''}>${esc(c.name)} · ${L.CONN_TYPES[c.type].label}</option>`).join('')}</select>
+      ${e.kind === 'sales' ? `<label class="f" for="f-stype">매출 구분</label><select class="i" id="f-stype">${Object.entries(L.SALES_TYPES).map(([k, v]) => `<option value="${k}" ${k === (e.salesType || 'hall') ? 'selected' : ''}>${v}</option>`).join('')}</select>`
+      : `<label class="f">가게 / 개인</label><div class="seg" id="f-scope"><button aria-pressed="${e.scope !== 'personal'}" data-s="store">가게</button><button aria-pressed="${e.scope === 'personal'}" data-s="personal">개인</button></div>
+         <label class="f" for="f-cat">카테고리</label><select class="i" id="f-cat"><option value="">선택</option>${catOpts.map(c => `<option ${c === e.category ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>
+         <label class="f" for="f-pay">결제</label><select class="i" id="f-pay"><option value="">-</option>${S.settings.pays.map(p => `<option ${p === e.pay ? 'selected' : ''}>${esc(p)}</option>`).join('')}</select>`}
+      <label class="f" for="f-amount">금액 (원)</label><input class="i" id="f-amount" inputmode="numeric" value="${e.amount || ''}" placeholder="0">
+      <label class="f" for="f-memo">메모 (품목은 맨 앞에)</label><input class="i" id="f-memo" value="${esc(e.memo)}" placeholder="예: 양파 10kg">
+      <div class="muted small" id="f-hint"></div>
+      <div class="btns"><button class="btn" id="f-save">${BY === 'muse' ? '넣기 (확인 대기)' : e.status === 'pending' || e.status === 'receipt' ? '맞아요, 확정' : '저장'}</button>
+      ${isNew ? '' : '<button class="btn danger sm" id="f-del">삭제</button>'}</div>`);
+    if ($('#rImg')) DB.getImg(e.id).then(src => { if (src) $('#rImg').src = src; });
+    if ($('#rImg')) $('#rImg').onclick = ev => ev.target.classList.toggle('zoom');
+    const sync = () => { e.date = $('#f-date').value; e.conn = $('#f-conn').value || null; e.amount = Number($('#f-amount').value.replace(/[^\d]/g, '')) || 0; e.memo = $('#f-memo').value.trim();
+      if ($('#f-stype')) e.salesType = $('#f-stype').value; if ($('#f-cat')) e.category = $('#f-cat').value; if ($('#f-pay')) e.pay = $('#f-pay').value; };
+    document.querySelectorAll('#f-kind button').forEach(b => b.onclick = () => { sync(); e.kind = b.dataset.k; e.conn = null; render(); });
+    document.querySelectorAll('#f-scope button').forEach(b => b.onclick = () => { sync(); e.scope = b.dataset.s; if (e.scope === 'personal') e.category = '생활비'; else if (e.category === '생활비') e.category = ''; render(); });
+    $('#f-cat') && ($('#f-cat').onchange = () => { catTouched = true; });
+    $('#f-conn').onchange = () => { const c = conn($('#f-conn').value); if (c?.salesType && $('#f-stype')) $('#f-stype').value = c.salesType; if (c?.category && $('#f-cat') && !catTouched) $('#f-cat').value = c.category; };
+    $('#f-memo').oninput = () => { const s = L.suggestCat($('#f-memo').value); if (!s || !$('#f-cat')) return $('#f-hint').textContent = '';
+      if (!catTouched && e.scope !== 'personal') $('#f-cat').value = s; else if ($('#f-cat').value !== s) $('#f-hint').textContent = `메모를 보면 「${s}」 같아요.`; };
+    $('#f-save').onclick = async () => {
+      sync();
+      if (!e.amount) return toast('금액을 넣어 주세요');
+      if (e.kind === 'expense' && !e.category) return toast('카테고리를 골라 주세요');
+      if (e.kind === 'sales') { e.category = L.SALES_TYPES[e.salesType || 'hall']; e.scope = 'store'; }
+      e.status = BY === 'muse' ? 'pending' : 'confirmed';
+      e.by = isNew ? BY : (BY === 'muse' ? 'muse' : e.by || 'owner');
+      await save(e); closeDialog(); toast(BY === 'muse' ? '넣었어요 · 사장님 확인 대기' : '저장했어요'); route();
+    };
+    $('#f-del') && ($('#f-del').onclick = async () => { if (confirm('이 내역을 지울까요?')) { await remove(e.id); closeDialog(); toast('지웠어요'); route(); } });
+  };
+  render();
+}
+
+// ───────── 📷 영수증: 사진 1장 → 영수증함(분류 전) → Muse가 채움 → 사장님 확인 1탭 ─────────
+async function shrink(file) {
+  const img = await createImageBitmap(file);
+  const k = Math.min(1, 1280 / Math.max(img.width, img.height));
+  const c = Object.assign(document.createElement('canvas'), { width: Math.round(img.width * k), height: Math.round(img.height * k) });
+  c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); // 자르지 않고 비율 그대로 축소
+  return c.toDataURL('image/jpeg', 0.7);
+}
+async function onReceipt(file) {
+  if (!file) return;
+  try {
+    const id = uid(), data = await shrink(file);
+    const rConn = S.settings.connections.find(c => c.type === 'receipt');
+    await DB.putImg(id, data);
+    await save({ id, date: TODAY(), kind: 'expense', scope: 'store', category: '', amount: 0, memo: '', status: 'receipt', receipt: true, conn: rConn?.id || null, by: 'owner' });
+    toast('영수증함에 넣었어요. Muse가 분류하면 확인만 해 주세요');
+    location.hash = '#receipts'; route();
+  } catch (err) { alert('사진을 저장하지 못했어요: ' + err.message); }
+}
+function receipts() {
+  const rs = S.entries.filter(e => e.status === 'receipt' || (e.receipt && e.status === 'pending')).sort((a, b) => b.date.localeCompare(a.date));
+  view(`<h2>영수증함</h2>
+    <div class="card"><b>어떻게 되나요?</b><ol class="steps"><li>📷 버튼으로 영수증 사진 1장</li><li>Muse가 사진을 보고 금액·카테고리·가게/개인을 채워요 (앱 안의 AI가 아니에요)</li><li>사장님은 [맞아요] 한 번</li></ol>
+    <button class="btn sub sm" id="btnMuseR">뮤즈에게 맡기기 문구 복사</button></div>
+    <div class="card list">${rs.map(e => `<div class="it"><div class="d">${md(e.date)}</div><div class="c"><b>${e.status === 'receipt' ? '분류 전' : esc(e.category)}</b>
+      <small>${e.status === 'receipt' ? 'Muse가 채우길 기다리는 중' : `${esc(e.memo)} · ${e.scope === 'personal' ? '개인' : '가게'} · Muse 입력`}</small></div>
+      <div class="a">${e.amount ? won(e.amount) : ''}</div><button class="ib" data-edit="${e.id}">${e.status === 'pending' && BY !== 'muse' ? '확인' : '열기'}</button></div>`).join('') || '<div class="muted">기다리는 영수증이 없어요.</div>'}</div>`);
+  $('#btnMuseR').onclick = () => copyMuse({ name: '오프라인 영수증', type: 'receipt' });
+  bindRows();
+}
+
+// ───────── 연결 허브: 종류별, 어떤 업체든 추가·삭제. 프리셋은 예시일 뿐 ─────────
+const GUIDES = {
+  pos: ['사장님이 포스 관리자 사이트(또는 앱)를 열고 직접 로그인해요', '매출 리포트 → 오늘(일별) 매출 화면을 띄워요', 'Muse가 화면의 합계를 읽어요 (홀·포장이 나뉘면 따로)', 'Muse가 가게콕핏2 마감 화면 이 연결 칸에 넣어요 → 확인 대기', '사장님이 마감 화면에서 [마감 확인] 한 번'],
+  delivery: ['사장님이 배달앱 사장님 사이트를 열고 직접 로그인해요', '주문내역 또는 정산 → 오늘 주문 합계 화면', 'Muse가 주문 금액 합계를 읽어요 (수수료·광고비는 월 정산 때 지출로)', 'Muse가 마감 화면 이 연결 칸에 넣어요 → 확인 대기', '사장님이 [마감 확인]'],
+  shop: ['사장님이 쇼핑몰을 열고 직접 로그인해요', '주문/구매 내역 화면을 띄워요', 'Muse가 품목·금액·날짜를 읽고 카테고리(식자재·포장·소모품·비품 등)를 정해요', 'Muse가 내역에 넣어요 → 확인 대기', '사장님이 내역에서 [맞아요]'],
+  supply: ['거래처 주문내역·거래명세서 화면이나 종이 명세서 사진을 준비해요', 'Muse가 품목·용량·수량·금액을 읽어요', 'Muse가 지출(기본 카테고리)로 넣어요 → 확인 대기', '사장님이 [맞아요]'],
+  receipt: ['📷 버튼으로 영수증 사진을 찍어 영수증함에 넣어요', 'Muse가 영수증함을 열어 금액·카테고리·가게/개인을 채워요', '사장님이 [맞아요] 한 번'],
+};
+function hub() {
+  const cs = S.settings.connections, names = new Set(cs.map(c => c.name));
+  view(`<h2>연결 허브</h2>
+    <div class="muted">쓰는 곳만 고르세요. 목록에 없으면 <b>＋ 연결 추가</b>로 어떤 업체든 넣을 수 있어요. 비밀번호는 저장하지도 묻지도 않아요. 숫자는 Muse가 사장님 화면에서 읽어 넣어요.</div>
+    ${Object.entries(L.CONN_TYPES).map(([t, T]) => `<h3>${T.icon} ${T.label}</h3><div class="card list">
+      ${cs.filter(c => c.type === t).map(c => `<div class="it"><div class="c"><b>${esc(c.name)}</b><small>${c.side === 'sales' ? '매출 · ' + (L.SALES_TYPES[c.salesType] || '홀') : '지출' + (c.category ? ' · 기본 ' + esc(c.category) : '')}${c.url ? ' · ' + esc(c.url) : ''}</small></div>
+        <button class="ib" data-muse="${c.id}">뮤즈에게 맡기기</button><button class="ib" data-del="${c.id}" aria-label="삭제">🗑</button></div>`).join('') || '<div class="muted small">아직 없음</div>'}
+      </div>`).join('')}
+    <h3>추천 예시 (누르면 추가)</h3>
+    <div class="chips">${L.PRESETS.filter(p => !names.has(p.name)).map(p => `<button class="chip" data-preset="${esc(p.name)}">＋ ${esc(p.name)}</button>`).join('') || '<span class="muted small">모두 추가했어요</span>'}</div>
+    <button class="btn" style="margin-top:14px" id="btnAddConn">＋ 연결 추가 (다른 포스·배달앱·쇼핑몰·공급처)</button>
+    <div class="muted small" style="margin-top:10px">Muse 지침 전문: <a href="muse-agent.txt" target="_blank">muse-agent.txt</a></div>`);
+  document.querySelectorAll('[data-preset]').forEach(b => b.onclick = async () => { const p = L.PRESETS.find(x => x.name === b.dataset.preset); S.settings.connections.push({ id: uid(), ...p }); await saveSettings(); hub(); });
+  document.querySelectorAll('[data-del]').forEach(b => b.onclick = async () => { const c = conn(b.dataset.del); if (!confirm(`「${c.name}」 연결을 지울까요? (이미 넣은 내역은 남아요)`)) return; S.settings.connections = cs.filter(x => x.id !== c.id); await saveSettings(); hub(); });
+  document.querySelectorAll('[data-muse]').forEach(b => b.onclick = () => museGuide(conn(b.dataset.muse)));
+  $('#btnAddConn').onclick = addConn;
+}
+function addConn() {
+  const n = { type: 'pos', side: 'sales', salesType: 'hall', category: '' };
+  const render = () => {
+    dialog('연결 추가', `
+      <label class="f" for="c-name">업체 이름</label><input class="i" id="c-name" placeholder="예: OK포스, 배달특급, 11번가, ○○식자재" value="${esc(n.name || '')}">
+      <label class="f" for="c-type">종류</label><select class="i" id="c-type">${Object.entries(L.CONN_TYPES).map(([k, T]) => `<option value="${k}" ${k === n.type ? 'selected' : ''}>${T.icon} ${T.label}</option>`).join('')}</select>
+      ${n.type === 'shop' ? `<label class="f">이 쇼핑몰은</label><div class="seg" id="c-side"><button aria-pressed="${n.side === 'expense'}" data-v="expense">물건을 사는 곳 (지출)</button><button aria-pressed="${n.side === 'sales'}" data-v="sales">내가 파는 곳 (매출)</button></div>` : ''}
+      ${n.side === 'sales' ? `<label class="f" for="c-st">매출 구분</label><select class="i" id="c-st">${Object.entries(L.SALES_TYPES).map(([k, v]) => `<option value="${k}" ${k === n.salesType ? 'selected' : ''}>${v}</option>`).join('')}</select>`
+        : `<label class="f" for="c-cat">기본 카테고리 (선택)</label><select class="i" id="c-cat"><option value="">Muse가 품목마다 정함</option>${cats().variable.map(c => `<option ${c === n.category ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>`}
+      <label class="f" for="c-url">사이트 주소 (선택)</label><input class="i" id="c-url" placeholder="https://" value="${esc(n.url || '')}">
+      <button class="btn" style="margin-top:14px" id="c-save">추가</button>`);
+    const sync = () => { n.name = $('#c-name').value.trim(); n.url = $('#c-url').value.trim(); if ($('#c-st')) n.salesType = $('#c-st').value; if ($('#c-cat')) n.category = $('#c-cat').value; };
+    $('#c-type').onchange = () => { sync(); n.type = $('#c-type').value; const T = L.CONN_TYPES[n.type]; n.side = T.side; n.salesType = T.salesType || 'hall'; render(); };
+    document.querySelectorAll('#c-side button').forEach(b => b.onclick = () => { sync(); n.side = b.dataset.v; n.salesType = 'shop'; render(); });
+    $('#c-save').onclick = async () => {
+      sync(); if (!n.name) return toast('업체 이름을 넣어 주세요');
+      if (n.url && !/^https?:\/\//.test(n.url)) n.url = 'https://' + n.url;
+      const c = { id: uid(), name: n.name, type: n.type, side: n.side, url: n.url || '' };
+      if (n.side === 'sales') c.salesType = n.salesType; else if (n.category) c.category = n.category;
+      S.settings.connections.push(c); await saveSettings(); closeDialog(); toast(`「${c.name}」 연결을 추가했어요`); hub();
+    };
+  };
+  render();
+}
+function museText(c) {
+  return `Muse, 가게콕핏2 장부 입력 부탁해.\n지침: ${ORIGIN}muse-agent.txt\n앱(Muse 입력 모드): ${ORIGIN}?by=muse\n연결: ${c.name} (${L.CONN_TYPES[c.type].label})\n날짜: ${TODAY()}\n사이트 로그인은 내가 직접 할게. 비밀번호는 묻지 마. 화면에서 읽은 숫자만 넣고, 넣은 뒤 다시 열어서 확인해 줘.`;
+}
+async function copyMuse(c) {
+  const t = museText(c);
+  try { await navigator.clipboard.writeText(t); toast('복사했어요. Muse에게 붙여 넣으세요'); } catch { prompt('이 문구를 복사해서 Muse에게 보내세요', t); }
+  if (!S.settings.onboard.museCopied) { S.settings.onboard.museCopied = true; await saveSettings(); }
+}
+function museGuide(c) {
+  dialog(`뮤즈에게 맡기기 · ${c.name}`, `
+    <div class="muted">앱 안에서 AI가 입력하지 않아요. Muse 에이전트가 사장님 화면을 함께 보며 숫자를 읽고, 가게콕핏2에 넣어요. 넣은 건 사장님이 확인해야 확정돼요.</div>
+    <ol class="steps">${GUIDES[c.type].map(s => `<li>${esc(s)}</li>`).join('')}</ol>
+    ${c.url ? `<a class="btn line" style="display:block;text-align:center;text-decoration:none" href="${esc(c.url)}" target="_blank" rel="noopener">${esc(c.name)} 사이트 열기</a>` : ''}
+    <label class="f">Muse에게 보낼 문구</label><textarea class="i" rows="7" readonly>${esc(museText(c))}</textarea>
+    <button class="btn" style="margin-top:10px" id="m-copy">문구 복사</button>`);
+  $('#m-copy').onclick = () => copyMuse(c);
+}
+
+// ───────── 분석 (광고 없음) ─────────
+function analysis() {
+  const today = TODAY(), ym = L.ymOf(today), prev = L.addMonths(ym, -1);
+  const cur = L.monthTotals(S.entries, ym, today), pv = L.monthTotals(S.entries, prev, today);
+  const c1 = L.byCategory(cur.list), c0 = L.byCategory(pv.list);
+  const keys = [...new Set([...Object.keys(c1), ...Object.keys(c0)])].sort((a, b) => (c1[b] || 0) - (c1[a] || 0));
+  const max = Math.max(1, ...keys.map(k => Math.max(c1[k] || 0, c0[k] || 0)));
+  const st = L.salesByType(cur.list), stTotal = L.sum(Object.values(st).map(amount => ({ amount }))) || 1;
+  const months = Array.from({ length: 6 }, (_, i) => L.addMonths(ym, i - 5));
+  const nets = months.map(m => { const t = L.monthTotals(S.entries, m, today); return t.sales - t.expense; });
+  const nmax = Math.max(1, ...nets.map(Math.abs));
+  view(`<h2>카테고리별 지출 <span class="muted">${ym.slice(5)}월 vs ${prev.slice(5)}월</span></h2>
+    <div class="card">${keys.map(k => `<div style="margin:8px 0"><div class="row"><div class="grow">${esc(k)}</div><b>${won(c1[k] || 0)}</b></div>
+      <div class="bar" style="width:${(c1[k] || 0) / max * 100}%"></div><div class="bar prev" style="width:${(c0[k] || 0) / max * 100}%" title="지난달 ${won(c0[k] || 0)}"></div></div>`).join('')
+      || '<div class="muted">이번 달 지출 기록이 없어요.</div>'}
+      <div class="muted small">굵은 막대 = 이번 달 · 얇은 막대 = 지난달</div></div>
+    <h2>매출 구분 비율 <span class="muted">이번 달</span></h2>
+    <div class="card">${Object.entries(st).map(([k, v]) => `<div class="row"><div class="grow">${L.SALES_TYPES[k]}</div><span>${won(v)} · ${Math.round(v / stTotal * 100)}%</span></div>`).join('') || '<div class="muted">이번 달 매출 기록이 없어요.</div>'}</div>
+    <h2>순이익 추이 <span class="muted">최근 6개월</span></h2>
+    <div class="card">${months.map((m, i) => `<div class="row" style="margin:6px 0"><div style="width:42px" class="muted">${Number(m.slice(5))}월</div>
+      <div class="grow"><div class="bar" style="width:${Math.abs(nets[i]) / nmax * 100}%;background:${nets[i] < 0 ? 'var(--apricot)' : 'var(--sage)'}"></div></div><span style="width:110px" class="right">${signed(nets[i])}</span></div>`).join('')}</div>`);
+}
+
+// ───────── 설정: 가게·연결·고정비·카테고리·결제·알림·백업·내보내기 한곳에 ─────────
+function settings() {
+  const s = S.settings, C = cats();
+  view(`<h2>설정</h2>
+    <div class="card"><label class="f" for="s-name">가게 이름</label><div class="row"><input class="i grow" id="s-name" value="${esc(s.storeName)}" placeholder="예: 크래프트버거"><button class="btn sm" id="s-name-save">저장</button></div></div>
+
+    <h3>연결</h3><div class="card"><div class="row"><div class="grow">${s.connections.length}개 연결됨</div><a class="btn sm" href="#hub" style="text-decoration:none">연결 허브</a></div></div>
+
+    <h3>고정비 (매달 자동 1건, 중복 없음)</h3>
+    <div class="card list">${s.fixed.map(f => `<div class="it"><div class="d">${f.day}일</div><div class="c"><b>${esc(f.name)}</b><small>${esc(f.category)}</small></div><div class="a">${won(f.amount)}</div><button class="ib" data-fx="${f.id}">✏️</button></div>`).join('') || '<div class="muted small">등록된 고정비가 없어요</div>'}
+      <button class="btn sub sm" style="margin-top:8px" id="s-fx-add">＋ 고정비 추가</button></div>
+
+    <h3>카테고리</h3>
+    <div class="card small"><div><b>가게 변동비</b> ${C.variable.map(esc).join(' · ')}</div><div style="margin-top:4px"><b>가게 고정비</b> ${C.fixed.map(esc).join(' · ')}</div><div style="margin-top:4px"><b>개인</b> ${C.personal.map(esc).join(' · ')}</div>
+      ${s.customCats.length ? `<div style="margin-top:6px">내가 추가: ${s.customCats.map(c => `<button class="tag" data-rmcat="${esc(c.name)}">${esc(c.name)} ✕</button>`).join(' ')}</div>` : ''}
+      <div class="row" style="margin-top:8px"><input class="i grow" id="s-cat" placeholder="새 카테고리"><select class="i" id="s-catg" style="width:110px"><option value="variable">변동비</option><option value="fixed">고정비</option><option value="personal">개인</option></select><button class="btn sm" id="s-cat-add">추가</button></div></div>
+
+    <h3>결제수단</h3>
+    <div class="card"><div class="chips">${s.pays.map(p => `<button class="chip" data-rmpay="${esc(p)}">${esc(p)} ✕</button>`).join('')}</div>
+      <div class="row" style="margin-top:8px"><input class="i grow" id="s-pay" placeholder="예: 법인카드"><button class="btn sm" id="s-pay-add">추가</button></div></div>
+
+    <h3>알림</h3>
+    <div class="card"><label class="f" for="s-noti">마감 알림 시간 (앱이 열려 있을 때)</label><div class="row"><input class="i grow" type="time" id="s-noti" value="${s.notifyTime}"><button class="btn sm" id="s-noti-save">저장</button></div></div>
+
+    <h3>백업 · 내보내기</h3>
+    <div class="card"><div class="btns"><button class="btn sub sm" id="s-csv">엑셀용 CSV 내보내기</button><button class="btn sub sm" id="s-json">백업 파일 받기</button></div>
+      <label class="f" for="s-import">백업 파일 가져오기 (같은 건은 덮어씀)</label><input type="file" id="s-import" accept="application/json"></div>
+
+    <h3>Muse 에이전트</h3>
+    <div class="card small">가게콕핏2 앱 안에는 AI가 없어요. 수집·입력·분류는 Muse 에이전트가 하고, 사장님은 확인만 해요.<br>
+      Muse 지침: <a href="muse-agent.txt" target="_blank">muse-agent.txt</a> · Muse 입력 주소: <code>${esc(ORIGIN)}?by=muse</code></div>
+
+    <div class="notice">가게콕핏2의 간소화 장부·복식 장부는 가게 운영 참고용이에요. 세무 신고용이 아니에요.</div>
+    <div class="card small"><div class="row"><div class="grow">버전</div><b>v${L.VERSION}</b></div><div class="row"><div class="grow">저장</div><span>${DB.modeLabel()}</span></div>
+      <button class="btn line" style="margin-top:10px" id="s-out">${DB.hasFirebase ? '로그아웃' : '처음 화면으로'}</button></div>`);
+  const ss = async (msg) => { await saveSettings(); toast(msg || '저장했어요'); settings(); };
+  $('#s-name-save').onclick = () => { s.storeName = $('#s-name').value.trim(); ss(); $('#storeName').textContent = s.storeName || '스마트 가계부'; };
+  $('#s-fx-add').onclick = () => editFixed();
+  document.querySelectorAll('[data-fx]').forEach(b => b.onclick = () => editFixed(s.fixed.find(f => f.id === b.dataset.fx)));
+  $('#s-cat-add').onclick = () => { const name = $('#s-cat').value.trim(); if (!name) return; s.customCats.push({ name, group: $('#s-catg').value }); ss(); };
+  document.querySelectorAll('[data-rmcat]').forEach(b => b.onclick = () => { s.customCats = s.customCats.filter(c => c.name !== b.dataset.rmcat); ss('지웠어요 (이미 쓴 내역은 그대로)'); });
+  $('#s-pay-add').onclick = () => { const p = $('#s-pay').value.trim(); if (p && !s.pays.includes(p)) { s.pays.push(p); ss(); } };
+  document.querySelectorAll('[data-rmpay]').forEach(b => b.onclick = () => { s.pays = s.pays.filter(p => p !== b.dataset.rmpay); ss(); });
+  $('#s-noti-save').onclick = async () => { s.notifyTime = $('#s-noti').value; if ('Notification' in window && Notification.permission === 'default') await Notification.requestPermission(); ss(); };
+  $('#s-csv').onclick = () => download(`가게콕핏2_${TODAY()}.csv`, L.toCSV(S.entries.filter(e => e.status !== 'receipt'), connName), 'text/csv');
+  $('#s-json').onclick = () => download(`가게콕핏2_백업_${TODAY()}.json`, JSON.stringify({ app: 'gagecockpit2', version: L.VERSION, settings: S.settings, entries: S.entries }, null, 1), 'application/json');
+  $('#s-import').onchange = async ev => {
+    try {
+      const d = JSON.parse(await ev.target.files[0].text());
+      if (d.app !== 'gagecockpit2' || !Array.isArray(d.entries)) throw new Error('가게콕핏2 백업 파일이 아니에요');
+      if (!confirm(`내역 ${d.entries.length}건과 설정을 가져올까요?`)) return;
+      for (const e of d.entries) if (e && e.id && /^\d{4}-\d{2}-\d{2}$/.test(e.date)) await save(e);
+      S.settings = Object.assign(DEFAULT_SETTINGS(), d.settings); await saveSettings(); toast('가져왔어요'); route();
+    } catch (err) { alert('가져오기 실패: ' + err.message); }
+  };
+  $('#s-out').onclick = async () => { await DB.signOutAll(); location.hash = ''; location.reload(); };
+}
+function editFixed(f) {
+  const isNew = !f; f = f ? { ...f } : { id: uid(), name: '', category: '임대·관리비', amount: 0, day: 1 };
+  dialog(isNew ? '고정비 추가' : '고정비 수정', `
+    <label class="f" for="x-name">이름</label><input class="i" id="x-name" value="${esc(f.name)}" placeholder="예: 가게 임대료">
+    <label class="f" for="x-cat">카테고리</label><select class="i" id="x-cat">${[...cats().fixed, ...cats().variable].map(c => `<option ${c === f.category ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>
+    <label class="f" for="x-amt">금액 (원)</label><input class="i" id="x-amt" inputmode="numeric" value="${f.amount || ''}">
+    <label class="f" for="x-day">매달 나가는 날</label><input class="i" id="x-day" type="number" min="1" max="31" value="${f.day}">
+    <div class="btns"><button class="btn" id="x-save">저장</button>${isNew ? '' : '<button class="btn danger sm" id="x-del">삭제</button>'}</div>`);
+  const ym = L.ymOf(TODAY()), today = TODAY();
+  $('#x-save').onclick = async () => {
+    f.name = $('#x-name').value.trim(); f.category = $('#x-cat').value; f.amount = Number($('#x-amt').value.replace(/[^\d]/g, '')) || 0; f.day = Math.min(31, Math.max(1, Number($('#x-day').value) || 1));
+    if (!f.name || !f.amount) return toast('이름과 금액을 넣어 주세요');
+    S.settings.fixed = S.settings.fixed.filter(x => x.id !== f.id).concat(f); await saveSettings();
+    // 이번 달 아직 안 나간 건만 새 값으로(이미 나간 건은 실제 기록이라 그대로)
+    const cur = S.entries.find(e => e.id === L.fixedId(f.id, ym));
+    if (cur && cur.date > today) await remove(cur.id);
+    await ensureFixed(); closeDialog(); toast('저장했어요'); settings();
+  };
+  $('#x-del') && ($('#x-del').onclick = async () => {
+    if (!confirm('이 고정비를 지울까요? (이미 나간 기록은 남아요)')) return;
+    S.settings.fixed = S.settings.fixed.filter(x => x.id !== f.id); await saveSettings();
+    const cur = S.entries.find(e => e.id === L.fixedId(f.id, ym)); if (cur && cur.date > today) await remove(cur.id);
+    closeDialog(); settings();
+  });
+}
+
+function download(name, text, type) { const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(new Blob([text], { type })), download: name }); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); }
+function dialog(title, html) { $('#dlgTitle').textContent = title; $('#dlgBody').innerHTML = html; if (!$('#dlg').open) $('#dlg').showModal(); }
+function closeDialog() { $('#dlg').close(); }
+// shortcut: 앱이 열려 있을 때만 알린다. 꺼져 있을 때도 알리려면 FCM 푸시가 필요.
+function checkNotify() {
+  const now = new Date(), t = TODAY(), [h, m] = S.settings.notifyTime.split(':').map(Number);
+  if (S.settings.closed[t] || localStorage.getItem('gc2_notified') === t || now.getHours() * 60 + now.getMinutes() < h * 60 + m) return;
+  localStorage.setItem('gc2_notified', t);
+  if ('Notification' in window && Notification.permission === 'granted') new Notification('가게콕핏2', { body: '오늘 마감 확인할 시간이에요', icon: 'icons/icon-192.png' });
+  else toast('⏰ 오늘 마감 확인할 시간이에요');
+}
+
+$('#dlgClose').onclick = closeDialog;
+$('#fab').onclick = () => $('#fileReceipt').click();
+$('#fileReceipt').onchange = ev => { onReceipt(ev.target.files[0]); ev.target.value = ''; };
+boot();
