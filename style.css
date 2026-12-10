@@ -122,3 +122,47 @@ table.j td.n { text-align: right; white-space: nowrap; }
 #login img { width: 96px; height: 96px; border-radius: 26px; }
 #login b { font-family: var(--cute); font-size: 32px; font-weight: 400; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+
+/* v2.1 — 빠른 안내 링크 */
+.quick { display: flex; gap: 6px; margin-top: 12px; flex-wrap: wrap; }
+.quick a { font-size: 13px; text-decoration: none; color: var(--brass-ink); background: var(--butter); border-radius: 999px; padding: 5px 11px; }
+
+/* v2.1 — 홈 달력 */
+.cal { background: var(--card); border: 1px solid var(--cream); border-radius: 18px; padding: 12px 10px; margin-top: 12px; }
+.cal-h { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.cal-h b { font-family: var(--cute); font-weight: 400; font-size: 20px; flex: 1; text-align: center; }
+.cal-h .ib { font-size: 16px; min-width: 40px; min-height: 36px; }
+.cal-h .ib[disabled] { opacity: .4; }
+.cal-g { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 3px; }
+.cal-w { text-align: center; font-size: 11px; color: var(--muted); padding: 2px 0; }
+.cal-w:first-child { color: var(--minus); }
+.cal-d { min-height: 64px; border: 1px solid var(--cream); background: #fff; border-radius: 10px; padding: 3px 2px; display: flex; flex-direction: column; align-items: stretch; gap: 1px; text-align: right; overflow: hidden; }
+.cal-d.empty { border: 0; background: transparent; }
+.cal-d .n { font-size: 12px; text-align: left; color: var(--muted-ink); display: flex; align-items: center; gap: 2px; padding-left: 2px; }
+.cal-d .s, .cal-d .e, .cal-d .p { font-size: clamp(9px, 2.6vw, 12px); font-weight: 700; white-space: nowrap; letter-spacing: -.03em; }
+.cal-d .s { color: var(--plus); } .cal-d .e { color: var(--minus); } .cal-d .p { color: var(--brass-ink); font-weight: 500; }
+.cal-d.pos { background: #eef4ea; border-color: #d6e4cf; }
+.cal-d.neg { background: #fbece5; border-color: #f0d3c5; }
+.cal-d.today { outline: 2px solid var(--espresso); outline-offset: -1px; }
+.cal-d.today .n { color: var(--ink); font-weight: 700; }
+.cal-d.future { background: #faf8f4; }
+.cal-d .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--warn); display: inline-block; }
+.cal-d .ck { font-style: normal; color: var(--plus); font-size: 10px; }
+.cal-sum { display: flex; justify-content: space-between; gap: 6px; flex-wrap: wrap; font-size: 13px; margin: 10px 2px 4px; }
+
+.agent-btn { margin-top: 12px; background: var(--sage); color: var(--espresso); display: flex; flex-direction: column; align-items: center; gap: 2px; }
+.agent-btn small { font-weight: 500; font-size: 12px; opacity: .85; }
+
+/* v2.1 — 안내 문서 */
+.doc { background: var(--card); border: 1px solid var(--cream); border-radius: 18px; padding: 4px 16px 12px; margin-top: 12px; font-size: 14px; line-height: 1.65; }
+.doc h3 { color: var(--ink); font-size: 15px; margin-top: 18px; }
+.doc ul, .doc ol { padding-left: 20px; } .doc li { margin: 5px 0; }
+#loginDoc { font-size: 14px; line-height: 1.6; }
+
+/* v2.1 — 첫 사용 투어 */
+.tour { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(150px + env(safe-area-inset-bottom)); z-index: 60; width: min(520px, calc(100vw - 24px));
+  background: var(--card); border: 2px solid var(--espresso); border-radius: 18px; padding: 12px 14px; box-shadow: 0 12px 30px rgba(30,28,24,.25); font-size: 14px; }
+.tour-on { outline: 3px solid var(--apricot) !important; outline-offset: 3px; position: relative; z-index: 40; border-radius: 14px; }
+
+/* Muse 입력 모드: 설정·연결 바꾸는 버튼 숨김 */
+body.muse [data-del], body.muse [data-preset], body.muse #btnAddConn { display: none !important; }
