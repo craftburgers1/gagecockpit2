@@ -350,8 +350,8 @@ async function doShare(t) {
   markHanded(); return ok;
 }
 // 공유 시트 전에 한 번 안내(고른 에이전트 이름으로). '다시 보지 않기'면 바로 공유.
-async function shareFlow(t, c) {
-  if (S.settings.hideShareTip) { if (!(await doShare(t)) && !$('#dlg').open) handoff(c, true); return; }
+async function shareFlow(t, c, mk = agentText) {
+  if (S.settings.hideShareTip) { if (!(await doShare(t)) && !$('#dlg').open) handoff(c, true, mk); return; }
   const a = AG(), ag = S.settings.agent in AGENTS ? S.settings.agent : 'muse';
   dialog(`${a.n}에게 시키기`, `
     <label class="f">어느 에이전트에게?</label>
@@ -359,29 +359,29 @@ async function shareFlow(t, c) {
     <p class="notice rule" id="tip-text">공유하기 화면이 나오면 <b>${a.ko}앱</b>을 선택하고, <b>${a.ko}앱</b>에 자동입력된 채팅창의 내용을 엔터 눌러 명령하세요</p>
     <label class="row" style="gap:8px"><input type="checkbox" id="tip-hide"><span>다시 보지 않기</span></label>
     <div class="btns"><button class="btn" id="tip-go">📤 AI에게 시키기</button><button class="btn sub" id="tip-copy">📋 복사하기</button></div>`);
-  document.querySelectorAll('[data-tag]').forEach(b => b.onclick = async () => { S.settings.agent = b.dataset.tag; await saveSettings(); route(); shareFlow(agentText(c, S.settings.inbox), c); });
+  document.querySelectorAll('[data-tag]').forEach(b => b.onclick = async () => { S.settings.agent = b.dataset.tag; await saveSettings(); route(); shareFlow(mk(c, S.settings.inbox), c, mk); });
   const hide = async () => { if ($('#tip-hide').checked) { S.settings.hideShareTip = true; await saveSettings(); } };
   $('#tip-go').onclick = async () => { const p = doShare(t); closeDialog(); await p; hide(); };
   $('#tip-copy').onclick = async () => { await copyText(t); markHanded(); hide(); };
 }
 // 넘겨주기 창: AI에게 시키기(=navigator.share, 시스템 공유 목록) 또는 복사하기. 앱이 에이전트 채팅을 직접 열지는 못한다.
-async function handoff(c, quiet) {
+async function handoff(c, quiet, mk = agentText) {
   if (BY === 'muse') return toast('에이전트 입력 모드에서는 쓸 수 없어요');
   let ib = null;
   try { ib = await ensureInbox(); } catch (e) { console.warn('inbox', e); toast('입력함을 만들지 못했어요: ' + (e.code || e.message)); }
-  const t = agentText(c, ib), ag = S.settings.agent in AGENTS ? S.settings.agent : 'muse', a = AG();
-  dialog(`에이전트에게 맡기기${c ? ' · ' + c.name : ''}`, `
+  const t = mk(c, ib), rm = mk === removeText, ag = S.settings.agent in AGENTS ? S.settings.agent : 'muse', a = AG();
+  dialog(`${rm ? '연결 끊기' : '에이전트에게 맡기기'}${c ? ' · ' + c.name : ''}`, `
     <label class="f">어느 에이전트에게?</label>
     <div class="seg" id="h-ag">${Object.entries(AGENTS).map(([k, x]) => `<button aria-pressed="${k === ag}" data-ag="${k}">${x.name}</button>`).join('')}</div>
     <div class="muted small" style="margin-top:6px">[📤 AI에게 시키기]를 누르고 뜨는 공유 목록에서 <b id="h-agname">${a.eul}</b> 고르세요. 목록에 안 보이면 [📋 복사하기] 후 ${a.n} 채팅에 붙여넣으세요.</div>
-    ${c && GUIDES[c.type] ? `<ol class="steps small">${GUIDES[c.type](a).map(s => `<li>${esc(s)}</li>`).join('')}</ol>` : ''}
+    ${c && !rm && GUIDES[c.type] ? `<ol class="steps small">${GUIDES[c.type](a).map(s => `<li>${esc(s)}</li>`).join('')}</ol>` : ''}
     ${c?.url ? `<a class="btn line sm" style="display:block;text-align:center;text-decoration:none" href="${esc(c.url)}" target="_blank" rel="noopener">${esc(c.name)} 사이트 열기 (로그인은 사장님이 직접)</a>` : ''}
     <label class="f" for="h-text">보낼 문구 (비밀번호 없음)</label><textarea class="i" id="h-text" rows="10" readonly>${esc(t)}</textarea>
     ${ib?.local ? '<div class="muted small">체험 모드에서는 입력함이 이 기기에서만 열려요. 다른 기기의 에이전트가 쓰려면 구글 로그인이 필요해요.</div>' : ''}
     <div class="btns"><button class="btn" id="h-share">📤 AI에게 시키기</button><button class="btn sub" id="h-copy">📋 복사하기</button></div>`);
-  document.querySelectorAll('[data-ag]').forEach(b => b.onclick = async () => { S.settings.agent = b.dataset.ag; await saveSettings(); route(); handoff(c); });
+  document.querySelectorAll('[data-ag]').forEach(b => b.onclick = async () => { S.settings.agent = b.dataset.ag; await saveSettings(); route(); handoff(c, false, mk); });
   $('#h-copy').onclick = async () => { await copyText(t); markHanded(); };
-  $('#h-share').onclick = () => { if (S.settings.hideShareTip) doShare(t); else shareFlow(t, c); };
+  $('#h-share').onclick = () => { if (S.settings.hideShareTip) doShare(t); else shareFlow(t, c, mk); };
   if (quiet) toast('공유 목록을 열지 못했어요. [📤 AI에게 시키기]를 한 번 더 눌러 주세요');
 }
 // 연결 허브 [추가하기]: 앱 안 연결이 아니라, 바로 에이전트에게 연결을 시킨다. 상태는 '추가됨 (연결 중…)'으로 저장.
@@ -393,6 +393,28 @@ async function addAndHandoff(c) {
   try { ib = await ensureInbox(); } catch (e) { console.warn('inbox', e); return handoff(c); }
   shareFlow(agentText(c, ib), c);
 }
+// [삭제하기]: 추가의 거울. 확인 → '연결 끊는 중…' 저장 → 같은 넘겨주기(안내 → 공유 시트). 에이전트가 [연결 확인]을 보내면 연결이 목록에서 빠진다.
+function removeText(c, ib) {
+  return `가게콕핏2 연결 끊기를 부탁해요. 이 글에는 비밀번호가 없고, 비밀번호를 묻지도 않아요.
+
+할 일: 이 사이트(「${c.name}」) 연결을 끊어주세요. 앞으로 이 사이트 관련 일은 하지 마세요. 가게콕핏에서 이 연결을 삭제 처리해 주세요.
+
+1) 「AI 에이전트가 해야 할 일」을 다시 읽어 주세요: ${ORIGIN}#agent
+2) ${AG().n} 쪽에 「${c.name}」 관련 예약 작업이나 연결이 있으면 끊어 주세요. 그다음 입력함에서 출처 「${c.name}」을 고르고 [연결 확인]을 한 번 눌러 주세요. 그러면 가게콕핏에서 이 연결이 삭제돼요:
+${ib ? `${ORIGIN}?inbox=${ib.code}` : '(입력함 주소를 만들지 못했어요. 앱에서 다시 눌러 주세요)'}
+3) 그 뒤로는 「${c.name}」에서 아무것도 모으거나 입력하지 마세요. 이미 장부에 들어간 지난 숫자는 그대로 두고, 고치거나 지우지 마세요.
+
+업체 사이트 로그인은 제가 직접 해요. 비밀번호·인증번호는 묻지도 받지도 마세요.`;
+}
+async function removeAndHandoff(c) {
+  if (!(await ask('이 사이트 연결을 끊을까요? 앞으로 이 사이트 관련 일은 하지 않아요.', '연결 끊기'))) return;
+  c.status = 'removing'; c.removeAt = Date.now();
+  await saveSettings(); refreshConnUI();
+  let ib = null;
+  try { ib = await ensureInbox(); } catch (e) { console.warn('inbox', e); return handoff(c, false, removeText); }
+  shareFlow(removeText(c, ib), c, removeText);
+}
+async function dropConn(c) { S.settings.connections = S.settings.connections.filter(x => x.id !== c.id); await saveSettings(); }
 function agentView() {
   view(`<div class="doc">${$('#ai-agent-instructions').innerHTML}</div>
     <button class="btn agent-btn" id="btnAgent2">🤖 에이전트에게 맡기기 <small>앱 주소 + 입력함 + 할 일을 보내기 (AI에게 시키기 또는 복사)</small></button>
@@ -637,8 +659,20 @@ const GUIDES = {
   receipt: a => ['📷 버튼으로 영수증 사진을 찍어 영수증함에 넣어요', `${a.ga} 영수증함을 열어 금액·카테고리·가게/개인을 채워요`, '사장님이 [맞아요] 한 번'],
 };
 function connState(c) {
+  if (c.status === 'removing') return `<span class="tag wait">연결 끊는 중…</span><small>${AG().ga} 연결을 끊고 확인하면 목록에서 빠지고 [추가하기]로 돌아가요</small>`;
   if (c.status === 'connected') return `<span class="tag ok">연결됨</span><small>마지막 에이전트 활동 ${c.lastAgentAt ? fmtTime(c.lastAgentAt) : '-'}</small>`;
   return `<span class="tag wait">추가됨 (연결 중…)</span><small>${AG().ga} 연결을 확인하면 「연결됨」으로 바뀌어요</small>`;
+}
+// 연결 행 버튼: [AI에게 시키기] [삭제하기]. 끊는 중이면 [다시 시키기] [바로 지우기](에이전트 확인 없이 앱에서만)
+function connButtons(c, cls) {
+  if (c.status === 'removing') return `<button class="${cls}" data-rmgo="${c.id}">다시 시키기</button><button class="${cls}" data-rmnow="${c.id}">바로 지우기</button>`;
+  return `<button class="${cls}" data-muse="${c.id}">AI에게 시키기</button><button class="${cls}" data-rm="${c.id}" aria-label="${esc(c.name)} 연결 삭제하기">삭제하기</button>`;
+}
+function bindConnButtons() {
+  document.querySelectorAll('[data-muse]').forEach(b => b.onclick = () => { const c = conn(b.dataset.muse); c.status === 'connected' ? handoff(c) : addAndHandoff(c); });
+  document.querySelectorAll('[data-rm]').forEach(b => b.onclick = () => removeAndHandoff(conn(b.dataset.rm)));
+  document.querySelectorAll('[data-rmgo]').forEach(b => b.onclick = async () => { const c = conn(b.dataset.rmgo); let ib = null; try { ib = await ensureInbox(); } catch { return handoff(c, false, removeText); } shareFlow(removeText(c, ib), c, removeText); });
+  document.querySelectorAll('[data-rmnow]').forEach(b => b.onclick = async () => { const c = conn(b.dataset.rmnow); if (!(await ask(`「${c.name}」을 에이전트 확인 없이 앱에서만 지울까요? (이미 넣은 내역은 남아요)`))) return; await dropConn(c); toast('지웠어요'); refreshConnUI(); });
 }
 function hub() {
   const cs = S.settings.connections, names = new Set(cs.map(c => c.name)), a = AG();
@@ -646,7 +680,7 @@ function hub() {
     <div class="muted">[추가하기]를 누르면 앱이 바로 연결되는 게 아니라 <b>${a.eul}</b> 공유 목록으로 불러 연결을 시켜요. ${a.ga} 접속을 확인해 주면 「연결됨」과 마지막 활동 시간이 떠요. 비밀번호는 저장하지도 묻지도 않아요. 목록에 없으면 <b>＋ 연결 추가</b>.</div>
     ${Object.entries(L.CONN_TYPES).map(([t, T]) => `<h3>${T.icon} ${T.label}</h3><div class="card list">
       ${cs.filter(c => c.type === t).map(c => `<div class="it"><div class="c"><b>${esc(c.name)}</b> ${connState(c)}</div>
-        <button class="ib" data-muse="${c.id}">${c.status === 'connected' ? '에이전트에게 맡기기' : '다시 시키기'}</button><button class="ib" data-del="${c.id}" aria-label="${esc(c.name)} 삭제">🗑</button></div>`).join('')}
+        ${connButtons(c, 'ib')}</div>`).join('')}
       ${L.PRESETS.filter(p => p.type === t && !names.has(p.name)).map(p => `<div class="it"><div class="c"><b>${esc(p.name)}</b><small>추천 예시</small></div>
         <button class="btn sm" data-preset="${esc(p.name)}">추가하기</button></div>`).join('')}
       ${cs.some(c => c.type === t) || L.PRESETS.some(p => p.type === t && !names.has(p.name)) ? '' : '<div class="muted small">아직 없음</div>'}
@@ -654,8 +688,7 @@ function hub() {
     <button class="btn" style="margin-top:14px" id="btnAddConn">＋ 연결 추가 (다른 포스·배달앱·쇼핑몰·공급처)</button>
     <div class="muted small" style="margin-top:10px">에이전트 지침 전문: <a href="muse-agent.txt" target="_blank">muse-agent.txt</a></div>`);
   document.querySelectorAll('[data-preset]').forEach(b => b.onclick = () => { const p = L.PRESETS.find(x => x.name === b.dataset.preset); addAndHandoff({ id: uid(), ...p }); });
-  document.querySelectorAll('[data-del]').forEach(b => b.onclick = async () => { const c = conn(b.dataset.del); if (!(await ask(`「${c.name}」 연결을 지울까요? (이미 넣은 내역은 남아요)`))) return; S.settings.connections = cs.filter(x => x.id !== c.id); await saveSettings(); hub(); });
-  document.querySelectorAll('[data-muse]').forEach(b => b.onclick = () => { const c = conn(b.dataset.muse); c.status === 'connected' ? handoff(c) : addAndHandoff(c); });
+  bindConnButtons();
   $('#btnAddConn').onclick = addConn;
 }
 function addConn() {
@@ -809,6 +842,10 @@ async function refreshInbox() {
   let changed = false;
   for (const it of items) {
     const c = conn(it.conn), at = tsMs(it.createdAt) || Date.now();
+    if (c?.status === 'removing') { // 끊기 요청 뒤(시계 차이 2분 여유)에 온 연결 확인 = 끊었다는 확인 → 목록에서 뺀다
+      if (it.kind === 'ping' && at >= (c.removeAt || 0) - 120000) { await dropConn(c); toast(`「${c.name}」 연결을 끊었어요`); changed = true; }
+      continue;
+    }
     if (c && (c.status !== 'connected' || at > (c.lastAgentAt || 0))) { c.status = 'connected'; c.lastAgentAt = Math.max(c.lastAgentAt || 0, at); changed = true; }
   }
   if (changed) await saveSettings();
@@ -923,12 +960,12 @@ function connectAsk() {
   let el = $('#fullpop'); if (!el) { el = document.createElement('div'); el.id = 'fullpop'; el.className = 'fullpop'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-modal', 'true'); el.setAttribute('aria-labelledby', 'fp-h'); document.body.appendChild(el); }
   el.innerHTML = `<div class="fp-in"><img src="icons/icon-192.png" alt="" class="gate-logo"><h2 id="fp-h" tabindex="-1">사용하는 사이트들을 AI에 연결 하셨나요?</h2>
     <p class="muted">[AI에게 시키기]·[추가하기]를 누르면 ${a.ko}앱에게 연결을 맡겨요. 로그인은 사장님이 직접 하고, 비밀번호는 누구에게도 적지 않아요.</p>
-    <div class="card list">${cs.map(c => `<div class="it"><div class="c"><b>${esc(c.name)}</b> ${connState(c)}</div><button class="btn sm ${c.status === 'connected' ? 'sub' : ''}" data-fp-go="${c.id}">AI에게 시키기</button></div>`).join('')}
+    <div class="card list">${cs.map(c => `<div class="it"><div class="c"><b>${esc(c.name)}</b> ${connState(c)}</div><div class="fp-btns">${connButtons(c, 'btn sm')}</div></div>`).join('')}
       ${L.PRESETS.filter(p => p.type !== 'receipt' && !names.has(p.name)).map(p => `<div class="it"><div class="c"><b>${esc(p.name)}</b><small>${L.CONN_TYPES[p.type].label} · 추천 예시</small></div><button class="btn sm" data-fp-add="${esc(p.name)}">추가하기</button></div>`).join('')}</div>
     <label class="row fp-skip"><input type="checkbox" id="fp-skip" ${askSkip ? 'checked' : ''}><span>다시 보지 않기 (다음부터 입장하면 달력이 바로 열려요)</span></label>
     <button class="btn gate-go" id="fp-enter">달력 열기 →</button></div>`;
   $('#fp-skip').onchange = e => { askSkip = e.target.checked; };
-  document.querySelectorAll('[data-fp-go]').forEach(b => b.onclick = () => { const c = conn(b.dataset.fpGo); c.status === 'connected' ? handoff(c) : addAndHandoff(c); });
+  bindConnButtons();
   document.querySelectorAll('[data-fp-add]').forEach(b => b.onclick = () => addAndHandoff({ id: uid(), ...L.PRESETS.find(x => x.name === b.dataset.fpAdd) }));
   $('#fp-enter').onclick = async () => { if (askSkip) { S.settings.skipConnectAsk = true; await saveSettings(); } enterCalendar(); };
   el.scrollTop = 0; $('#fp-h').focus();
