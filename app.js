@@ -108,7 +108,7 @@ function cockpit() {
   if (pend.length) alerts.push(['📝', `예전 확인 대기 ${pend.length}건 — ✏️에서 저장하면 정리돼요`, '#list?pending']);
   const dups = (S.settings.agentLog || []).filter(l => l.date >= L.ymd(new Date(Date.now() - 864e5)));
   if (dups.length) alerts.push(['♻️', `중복이라 건너뛴 에이전트 항목 ${dups.length}건 (오늘·어제)`, '#close']);
-  const rc = S.entries.filter(e => e.status === 'receipt').length;
+  const rc = S.entries.filter(e => e.status === 'receipt' && !e.linked).length;
   if (rc) alerts.push(['📷', `분류 전 영수증 사진 ${rc}장 — 에이전트에게 맡기기`, '#receipts']);
   const mis = S.entries.filter(e => L.ymOf(e.date) === L.ymOf(today) && L.misclassified(e));
   if (mis.length) alerts.push(['🔎', `분류 확인 필요 ${mis.length}건 (예: ${esc(mis[0].memo)} → ${L.suggestCat(mis[0].memo)}?)`, '#list?check']);
@@ -178,7 +178,7 @@ function calendarHtml() {
   const cells = L.monthGrid(calYm).map(d => {
     if (!d) return '<div class="cal-d empty"></div>';
     const t = L.dayTotals(S.entries, d, today);
-    const pend = S.entries.some(e => e.date === d && (e.status === 'pending' || e.status === 'receipt'));
+    const pend = S.entries.some(e => e.date === d && (e.status === 'pending' || (e.status === 'receipt' && !e.linked)));
     const plan = d > today && S.entries.some(e => e.date === d && e.fixedTpl);
     const cls = [d === today && 'today', d > today && 'future', t.sales || t.expense ? (t.net >= 0 ? 'pos' : 'neg') : ''].filter(Boolean).join(' ');
     const day = S.days[d] || {}, first = S.entries.find(e => e.date === d && e.memo && e.status !== 'receipt');
@@ -515,7 +515,7 @@ function listView() {
   const F = { all: () => true, sales: e => e.kind === 'sales', store: e => e.kind === 'expense' && e.scope !== 'personal', personal: e => e.scope === 'personal',
     pending: e => e.status === 'pending', check: e => L.misclassified(e) };
   es = es.filter(F[listFilter] || F.all).sort((a, b) => b.date.localeCompare(a.date));
-  const rc = S.entries.filter(e => e.status === 'receipt').length;
+  const rc = S.entries.filter(e => e.status === 'receipt' && !e.linked).length;
   const btn = (k, t) => `<button aria-pressed="${listFilter === k}" data-f="${k}">${t}</button>`;
   view(`
     <h2>내역</h2>
@@ -538,6 +538,7 @@ function listView() {
 
 // ───────── 입력/수정 시트 (사장님·에이전트 공용. 확인 단계 없이 바로 장부) ─────────
 function openEntry(e, preset = {}) {
+  if (e?.linked) return linkedView(e);
   if (BY === 'muse' && e && e.status !== 'receipt') return toast('에이전트는 기존 항목을 고치거나 지울 수 없어요. 사장님께 알려 주세요');
   const isNew = !e, wasReceipt = e?.status === 'receipt';
   e = e ? { ...e } : { id: uid(), date: TODAY(), kind: 'expense', scope: 'store', category: '', amount: 0, memo: '', pay: '', ...preset };
@@ -549,6 +550,7 @@ function openEntry(e, preset = {}) {
     const catOpts = e.scope === 'personal' ? C.personal : [...C.variable, ...C.fixed];
     dialog(isNew ? (BY === 'muse' ? '에이전트 입력' : '직접 추가') : '내역 수정', `
       ${e.status === 'receipt' || e.receipt ? `<img class="receipt-img" id="rImg" alt="영수증 사진">` : ''}
+      ${e.status === 'receipt' ? `<button class="btn sub" id="f-link" style="margin-top:8px">✅ 이미 장부에 있어요 — 「입력됨」으로 표시 (새로 넣지 않기)</button>` : ''}
       <label class="f">구분</label><div class="seg" id="f-kind"><button aria-pressed="${e.kind === 'sales'}" data-k="sales">매출</button><button aria-pressed="${e.kind === 'expense'}" data-k="expense">지출</button></div>
       <label class="f" for="f-date">날짜</label><input class="i" type="date" id="f-date" value="${e.date}" ${BY === 'muse' ? `min="${YESTERDAY()}" max="${TODAY()}"` : ''}>
       <label class="f" for="f-conn">연결 (어디서)</label><select class="i" id="f-conn"><option value="">선택 안 함</option>${cs.map(c => `<option value="${c.id}" ${c.id === e.conn ? 'selected' : ''}>${esc(c.name)} · ${L.CONN_TYPES[c.type].label}</option>`).join('')}</select>
@@ -563,6 +565,7 @@ function openEntry(e, preset = {}) {
       ${isNew ? '' : '<button class="btn danger sm" id="f-del">삭제</button>'}</div>`);
     if ($('#rImg')) DB.getImg(e.id).then(src => { if (src) $('#rImg').src = src; });
     if ($('#rImg')) $('#rImg').onclick = ev => ev.target.classList.toggle('zoom');
+    $('#f-link') && ($('#f-link').onclick = () => linkReceipt(e));
     const sync = () => { e.date = $('#f-date').value; e.conn = $('#f-conn').value || null; e.amount = Number($('#f-amount').value.replace(/[^\d]/g, '')) || 0; e.memo = $('#f-memo').value.trim();
       if ($('#f-stype')) e.salesType = $('#f-stype').value; if ($('#f-cat')) e.category = $('#f-cat').value; if ($('#f-pay')) e.pay = $('#f-pay').value; };
     document.querySelectorAll('#f-kind button').forEach(b => b.onclick = () => { sync(); e.kind = b.dataset.k; e.conn = null; render(); });
@@ -608,14 +611,53 @@ async function onReceipt(file) {
 }
 function receipts() {
   const rs = S.entries.filter(e => e.receipt).sort((a, b) => (b.date + (b.at || 0)).localeCompare(a.date + (a.at || 0)));
-  view(`<h2>영수증함</h2>
-    <div class="card"><b>어떻게 되나요?</b><ol class="steps"><li>📷 버튼으로 영수증 사진 1장</li><li>${AG().ga} 사진을 보고 금액·카테고리·가게/개인을 분류해요 (앱 안의 AI가 아니에요)</li><li>${AG().ga} 채팅에서 영수증과 넣을 내용을 보여 준 뒤 장부에 바로 넣어요. 틀린 건 여기서 ✏️ 고치거나 🗑 지워요</li></ol>
-    <button class="btn sub sm" id="btnMuseR">🤖 에이전트에게 맡기기</button></div>
-    <div class="card list" id="rList">${rs.map(e => `<div class="it"><div class="d">${md(e.date)}</div><div class="c"><b>${e.status === 'receipt' ? '분류 전 사진' : esc(e.category)}</b>
+  const row = e => {
+    if (e.linked) { const ls = linkedOf(e); return `<div class="it"><div class="d">${md(e.date)}</div><div class="c"><b>입력됨</b><span class="tag ok">장부 연결 ${ls.length}건</span>
+      <small>${esc(ls.map(x => `${x.scope === 'personal' ? '개인' : '가게'} ${x.category} ${won(x.amount)}`).join(' + ') || '연결된 기록이 지워졌어요')}</small></div>
+      <div class="a">−${won(L.sum(ls))}</div><button class="ib" data-edit="${e.id}" aria-label="연결된 기록 보기">보기</button>${BY !== 'muse' ? `<button class="ib" data-xdel="${e.id}" aria-label="사진 삭제">🗑</button>` : ''}</div>`; }
+    return `<div class="it"><div class="d">${md(e.date)}</div><div class="c"><b>${e.status === 'receipt' ? '분류 전 사진' : esc(e.category)}</b>
       <small>${e.status === 'receipt' ? '사진만 있어요' : `${esc(e.memo)} · ${e.scope === 'personal' ? '개인' : '가게'}${e.by === 'muse' || e.by === 'agent' ? ' · 에이전트 입력' : ''}`}</small></div>
-      <div class="a">${e.amount ? '−' + won(e.amount) : ''}</div>${BY !== 'muse' || e.status === 'receipt' ? `<button class="ib" data-edit="${e.id}" aria-label="${e.status === 'receipt' ? '열기' : '수정'}">${e.status === 'receipt' ? '열기' : '✏️'}</button>` : ''}${BY !== 'muse' ? `<button class="ib" data-xdel="${e.id}" aria-label="삭제">🗑</button>` : ''}</div>`).join('') || '<div class="muted">아직 영수증이 없어요.</div>'}</div>`);
+      <div class="a">${e.amount ? '−' + won(e.amount) : ''}</div>${e.status === 'receipt' ? `<button class="ib" data-rlink="${e.id}" aria-label="이미 입력됨으로 표시">입력됨?</button>` : ''}${BY !== 'muse' || e.status === 'receipt' ? `<button class="ib" data-edit="${e.id}" aria-label="${e.status === 'receipt' ? '열기' : '수정'}">${e.status === 'receipt' ? '열기' : '✏️'}</button>` : ''}${BY !== 'muse' ? `<button class="ib" data-xdel="${e.id}" aria-label="삭제">🗑</button>` : ''}</div>`;
+  };
+  view(`<h2>영수증함</h2>
+    <div class="card"><b>어떻게 되나요?</b><ol class="steps"><li>📷 버튼으로 영수증 사진 1장</li><li>${AG().ga} 사진을 보고 금액·카테고리·가게/개인을 분류해요 (앱 안의 AI가 아니에요)</li><li>${AG().ga} 채팅에서 영수증과 넣을 내용을 보여 준 뒤 장부에 바로 넣어요. 틀린 건 여기서 ✏️ 고치거나 🗑 지워요</li><li>이미 장부에 들어간 영수증이면 [입력됨?]으로 그 기록과 이어 「입력됨」으로 표시해요 (새로 넣지 않아요)</li></ol>
+    <button class="btn sub sm" id="btnMuseR">🤖 에이전트에게 맡기기</button></div>
+    <div class="card list" id="rList">${rs.map(row).join('') || '<div class="muted">아직 영수증이 없어요.</div>'}</div>`);
   $('#btnMuseR').onclick = () => handoff({ name: '오프라인 영수증', type: 'receipt' });
+  document.querySelectorAll('[data-rlink]').forEach(b => b.onclick = () => linkReceipt(S.entries.find(e => e.id === b.dataset.rlink)));
   bindRows();
+}
+// 이미 장부에 있는 영수증: 사진(분류 전 자리)을 그 장부 기록들과 잇기만 한다. 새 기록을 만들지 않고, 사진 자리는 status 'receipt' 그대로(합계에 안 들어감) + linked
+const linkedOf = r => (r.linked || []).map(id => S.entries.find(x => x.id === id)).filter(Boolean);
+function linkReceipt(r) {
+  const taken = new Set(S.entries.flatMap(x => x.id !== r.id ? x.linked || [] : []));
+  const from = L.ymd(new Date(new Date(r.date + 'T00:00').getTime() - 7 * 864e5)), to = L.ymd(new Date(new Date(r.date + 'T00:00').getTime() + 864e5));
+  const cand = S.entries.filter(x => x.kind === 'expense' && x.status !== 'receipt' && x.date >= from && x.date <= to && !taken.has(x.id))
+    .sort((a, b) => Math.abs(new Date(a.date) - new Date(r.date)) - Math.abs(new Date(b.date) - new Date(r.date)) || b.amount - a.amount);
+  const sel = new Set(r.linked || []);
+  dialog('이미 입력됨으로 표시', `<img class="receipt-img" id="lkImg" alt="영수증 사진">
+    <p class="small" style="margin:8px 0 4px">이 영수증이 이미 장부에 들어간 기록을 골라요. 새로 넣지 않고 영수증을 「입력됨」으로 바꿔요. (${md(from)}~${md(to)} 지출)</p>
+    <div class="list" id="lkList">${cand.map(x => `<label class="it" style="gap:8px"><input type="checkbox" data-lk="${x.id}" ${sel.has(x.id) ? 'checked' : ''}><div class="d">${md(x.date)}</div><div class="c"><b>${esc(x.category)}</b>${x.scope === 'personal' ? '<span class="tag p">개인</span>' : ''}<small>${esc(x.memo || '')}</small></div><div class="a">−${won(x.amount)}</div></label>`).join('') || '<div class="muted">이 날짜 근처 지출 기록이 없어요.</div>'}</div>
+    <div class="row" style="margin-top:8px"><div class="grow">고른 합계</div><b id="lkSum">${won(0)}</b></div>
+    <div class="btns"><button class="btn" id="lkOk" disabled>「입력됨」으로 표시</button></div>`);
+  DB.getImg(r.id).then(src => { if (src && $('#lkImg')) $('#lkImg').src = src; });
+  const upd = () => { const ids = [...document.querySelectorAll('[data-lk]:checked')].map(c => c.dataset.lk); $('#lkSum').textContent = won(L.sum(ids.map(id => S.entries.find(x => x.id === id)))); $('#lkOk').disabled = !ids.length; return ids; };
+  document.querySelectorAll('[data-lk]').forEach(c => c.onchange = upd); upd();
+  $('#lkOk').onclick = async () => {
+    const ids = upd(); if (!ids.length) return;
+    await save({ ...r, linked: ids, linkedAt: Date.now(), linkedBy: BY }); // 사진 자리만 바꾼다. 장부 기록은 그대로
+    closeDialog(); toast(`영수증을 「입력됨」으로 표시했어요 · 장부 ${ids.length}건 ${won(L.sum(ids.map(id => S.entries.find(x => x.id === id))))}`); route();
+  };
+}
+function linkedView(r) {
+  const ls = linkedOf(r);
+  dialog('영수증 · 입력됨', `<img class="receipt-img" id="lkImg" alt="영수증 사진">
+    <p class="small" style="margin:8px 0 4px">이 영수증은 아래 장부 기록으로 이미 들어가 있어요. 합계 ${won(L.sum(ls))}</p>
+    <div class="list">${ls.map(x => itemRow(x)).join('') || '<div class="muted">연결된 기록이 지워졌어요.</div>'}</div>
+    ${BY !== 'muse' ? '<div class="btns"><button class="btn line sm" id="lkUndo">「입력됨」 표시 풀기</button></div>' : ''}`);
+  DB.getImg(r.id).then(src => { if (src && $('#lkImg')) $('#lkImg').src = src; });
+  bindRows();
+  $('#lkUndo') && ($('#lkUndo').onclick = async () => { const { linked, linkedAt, linkedBy, ...rest } = r; await save(rest); closeDialog(); toast('표시를 풀었어요 (장부 기록은 그대로)'); route(); });
 }
 
 // ───────── 연결 허브: 종류별, 어떤 업체든 추가·삭제. 프리셋은 예시일 뿐 ─────────
