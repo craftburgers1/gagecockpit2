@@ -31,10 +31,11 @@ async function boot() {
   $('#loginVer').textContent = 'v' + L.VERSION;
   if (BY === 'muse') $('#museBanner').classList.remove('hidden');
   $('#btnTrial').onclick = () => { localStorage.setItem('gc2_mode', 'trial'); start(); };
-  $('#btnGoogle').onclick = async () => { try { await DB.signIn(); } catch (e) { alert('로그인에 실패했어요: ' + (e.code || e.message)); } };
+  $('#btnGoogle').onclick = async () => { try { await DB.signIn(); } catch (e) { toast('로그인에 실패했어요: ' + (e.code || e.message)); } };
   if (!DB.hasFirebase) { $('#btnGoogle').disabled = true; $('#btnGoogle').textContent = '구글 로그인 준비 중 (Firebase 연결 전)'; }
   if (DB.hasFirebase) {
-    await DB.initFirebase(u => { if (u) start(); else if (localStorage.getItem('gc2_mode') !== 'trial') showLogin(); });
+    try { await DB.initFirebase(u => { if (u) start(); else if (localStorage.getItem('gc2_mode') !== 'trial') showLogin(); }); }
+    catch (e) { console.warn('firebase', e); toast('서버에 연결하지 못했어요. 인터넷을 확인해 주세요'); if (localStorage.getItem('gc2_mode') !== 'trial') showLogin(); }
   }
   if (localStorage.getItem('gc2_mode') === 'trial') start();
   else if (!DB.hasFirebase) showLogin();
@@ -282,7 +283,7 @@ function openEntry(e, preset = {}) {
       e.by = isNew ? BY : (BY === 'muse' ? 'muse' : e.by || 'owner');
       await save(e); closeDialog(); toast(BY === 'muse' ? '넣었어요 · 사장님 확인 대기' : '저장했어요'); route();
     };
-    $('#f-del') && ($('#f-del').onclick = async () => { if (confirm('이 내역을 지울까요?')) { await remove(e.id); closeDialog(); toast('지웠어요'); route(); } });
+    $('#f-del') && ($('#f-del').onclick = async () => { if (await ask('이 내역을 지울까요? 지우면 되돌릴 수 없어요.')) { await remove(e.id); toast('지웠어요'); route(); } });
   };
   render();
 }
@@ -304,7 +305,7 @@ async function onReceipt(file) {
     await save({ id, date: TODAY(), kind: 'expense', scope: 'store', category: '', amount: 0, memo: '', status: 'receipt', receipt: true, conn: rConn?.id || null, by: 'owner' });
     toast('영수증함에 넣었어요. Muse가 분류하면 확인만 해 주세요');
     location.hash = '#receipts'; route();
-  } catch (err) { alert('사진을 저장하지 못했어요: ' + err.message); }
+  } catch (err) { toast('사진을 저장하지 못했어요: ' + err.message); }
 }
 function receipts() {
   const rs = S.entries.filter(e => e.status === 'receipt' || (e.receipt && e.status === 'pending')).sort((a, b) => b.date.localeCompare(a.date));
@@ -339,7 +340,7 @@ function hub() {
     <button class="btn" style="margin-top:14px" id="btnAddConn">＋ 연결 추가 (다른 포스·배달앱·쇼핑몰·공급처)</button>
     <div class="muted small" style="margin-top:10px">Muse 지침 전문: <a href="muse-agent.txt" target="_blank">muse-agent.txt</a></div>`);
   document.querySelectorAll('[data-preset]').forEach(b => b.onclick = async () => { const p = L.PRESETS.find(x => x.name === b.dataset.preset); S.settings.connections.push({ id: uid(), ...p }); await saveSettings(); hub(); });
-  document.querySelectorAll('[data-del]').forEach(b => b.onclick = async () => { const c = conn(b.dataset.del); if (!confirm(`「${c.name}」 연결을 지울까요? (이미 넣은 내역은 남아요)`)) return; S.settings.connections = cs.filter(x => x.id !== c.id); await saveSettings(); hub(); });
+  document.querySelectorAll('[data-del]').forEach(b => b.onclick = async () => { const c = conn(b.dataset.del); if (!(await ask(`「${c.name}」 연결을 지울까요? (이미 넣은 내역은 남아요)`))) return; S.settings.connections = cs.filter(x => x.id !== c.id); await saveSettings(); hub(); });
   document.querySelectorAll('[data-muse]').forEach(b => b.onclick = () => museGuide(conn(b.dataset.muse)));
   $('#btnAddConn').onclick = addConn;
 }
@@ -372,7 +373,7 @@ function museText(c) {
 }
 async function copyMuse(c) {
   const t = museText(c);
-  try { await navigator.clipboard.writeText(t); toast('복사했어요. Muse에게 붙여 넣으세요'); } catch { prompt('이 문구를 복사해서 Muse에게 보내세요', t); }
+  try { await navigator.clipboard.writeText(t); toast('복사했어요. Muse에게 붙여 넣으세요'); } catch { toast('자동 복사가 안 돼요. 문구 칸을 길게 눌러 복사해 주세요'); }
   if (!S.settings.onboard.museCopied) { S.settings.onboard.museCopied = true; await saveSettings(); }
 }
 function museGuide(c) {
@@ -458,10 +459,10 @@ function settings() {
     try {
       const d = JSON.parse(await ev.target.files[0].text());
       if (d.app !== 'gagecockpit2' || !Array.isArray(d.entries)) throw new Error('가게콕핏2 백업 파일이 아니에요');
-      if (!confirm(`내역 ${d.entries.length}건과 설정을 가져올까요?`)) return;
+      if (!(await ask(`내역 ${d.entries.length}건과 설정을 가져올까요?`, '가져오기'))) return;
       for (const e of d.entries) if (e && e.id && /^\d{4}-\d{2}-\d{2}$/.test(e.date)) await save(e);
       S.settings = Object.assign(DEFAULT_SETTINGS(), d.settings); await saveSettings(); toast('가져왔어요'); route();
-    } catch (err) { alert('가져오기 실패: ' + err.message); }
+    } catch (err) { toast('가져오기 실패: ' + err.message); }
   };
   $('#s-out').onclick = async () => { await DB.signOutAll(); location.hash = ''; location.reload(); };
 }
@@ -484,7 +485,7 @@ function editFixed(f) {
     await ensureFixed(); closeDialog(); toast('저장했어요'); settings();
   };
   $('#x-del') && ($('#x-del').onclick = async () => {
-    if (!confirm('이 고정비를 지울까요? (이미 나간 기록은 남아요)')) return;
+    if (!(await ask('이 고정비를 지울까요? (이미 나간 기록은 남아요)'))) return;
     S.settings.fixed = S.settings.fixed.filter(x => x.id !== f.id); await saveSettings();
     const cur = S.entries.find(e => e.id === L.fixedId(f.id, ym)); if (cur && cur.date > today) await remove(cur.id);
     closeDialog(); settings();
@@ -493,7 +494,16 @@ function editFixed(f) {
 
 function download(name, text, type) { const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(new Blob([text], { type })), download: name }); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); }
 function dialog(title, html) { $('#dlgTitle').textContent = title; $('#dlgBody').innerHTML = html; if (!$('#dlg').open) $('#dlg').showModal(); }
-function closeDialog() { $('#dlg').close(); }
+function closeDialog() { if ($('#dlg').open) $('#dlg').close(); }
+// 브라우저 확인창(confirm)은 일부 환경에서 자동 취소돼 버튼이 먹통처럼 보인다 → 앱 안에서 확인
+function ask(msg, yes = '지우기') {
+  return new Promise(res => {
+    dialog('확인', `<p style="font-size:15px;margin:6px 0 2px">${esc(msg)}</p><div class="btns"><button class="btn line" id="ask-no">취소</button><button class="btn danger" id="ask-yes">${esc(yes)}</button></div>`);
+    $('#ask-no').onclick = () => { closeDialog(); res(false); };
+    $('#ask-yes').onclick = () => { closeDialog(); res(true); };
+    $('#dlg').addEventListener('close', () => res(false), { once: true });
+  });
+}
 // shortcut: 앱이 열려 있을 때만 알린다. 꺼져 있을 때도 알리려면 FCM 푸시가 필요.
 function checkNotify() {
   const now = new Date(), t = TODAY(), [h, m] = S.settings.notifyTime.split(':').map(Number);
