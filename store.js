@@ -108,3 +108,30 @@ export async function agentPut(code, item) {
   if (lb) { lb.items[item.id] = { ...item, createdAt: Date.now() }; return local.set(INBOX_KEY(code), lb); }
   await fb.F.setDoc(fb.F.doc(fb.db, 'inboxes', code, 'items', item.id), { ...item, createdAt: fb.F.serverTimestamp() });
 }
+
+// ───────── v2.3: 날짜별 스티커·다이어리 메모 (users/{uid}/days/{YYYY-MM-DD}) ─────────
+export async function loadDays() {
+  if (!useFb()) return local.get('gc2_days', {});
+  const snap = await fb.F.getDocs(col('days'));
+  return Object.fromEntries(snap.docs.map(d => [d.id, d.data()]));
+}
+export async function putDay(date, d) {
+  if (!useFb()) { const m = local.get('gc2_days', {}); if (d) m[date] = d; else delete m[date]; return local.set('gc2_days', m); }
+  if (d) await fb.F.setDoc(ref('days', date), d); else await fb.F.deleteDoc(ref('days', date));
+}
+
+// ───────── v2.3: 사장님 게시판 (가게콕핏2 사용자끼리, board/{id}) ─────────
+export async function listPosts() {
+  if (!useFb()) return Object.values(local.get('gc2_board', {})).sort((a, b) => b.createdAt - a.createdAt);
+  const snap = await fb.F.getDocs(fb.F.query(fb.F.collection(fb.db, 'board'), fb.F.orderBy('createdAt', 'desc'), fb.F.limit(100)));
+  return snap.docs.map(d => ({ ...d.data(), createdAt: d.data().createdAt?.toMillis?.() || Date.now(), mine: d.data().uid === uid }));
+}
+export async function addPost(p) {
+  if (!useFb()) { const m = local.get('gc2_board', {}); m[p.id] = { ...p, uid: 'local', createdAt: Date.now(), mine: true }; return local.set('gc2_board', m); }
+  await fb.F.setDoc(fb.F.doc(fb.db, 'board', p.id), { ...p, uid, createdAt: fb.F.serverTimestamp() });
+}
+export async function delPost(id) {
+  if (!useFb()) { const m = local.get('gc2_board', {}); delete m[id]; return local.set('gc2_board', m); }
+  await fb.F.deleteDoc(fb.F.doc(fb.db, 'board', id));
+}
+export const boardShared = () => useFb();

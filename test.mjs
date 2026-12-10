@@ -46,3 +46,23 @@ assert.equal(L.compactWon(9500), '9,500');
 const g = L.monthGrid('2026-12'); // 12/1 은 화요일
 assert.equal(g[2], '2026-12-01'); assert.equal(g.length % 7, 0); assert.equal(g.filter(Boolean).length, 31);
 console.log('ok — 모든 점검 통과');
+
+// v2.3 검색
+{
+  const es = [
+    { id: 'a', date: '2026-12-01', kind: 'expense', category: '식자재', scope: 'store', amount: 30000, memo: '양파 10kg (쿠팡)', status: 'confirmed' },
+    { id: 'b', date: '2026-12-02', kind: 'expense', category: '생활비', scope: 'personal', amount: 5000, memo: '(지난달 복사) 양파 1망', status: 'confirmed' },
+    { id: 'c', date: '2026-11-20', kind: 'sales', category: '홀', scope: 'store', amount: 500000, memo: '', status: 'confirmed' },
+    { id: 'd', date: '2026-12-03', kind: 'expense', category: '식자재', scope: 'store', amount: 1, memo: '', status: 'receipt' },
+  ];
+  const S = L.searchEntries;
+  assert.deepEqual(S(es, { q: '양파' }).map(e => e.id), ['b', 'a']);
+  assert.deepEqual(S(es, { q: '양파', scope: 'store' }).map(e => e.id), ['a']);
+  assert.deepEqual(S(es, { kind: 'sales' }).map(e => e.id), ['c']);
+  assert.deepEqual(S(es, { from: '2026-12-01', to: '2026-12-01' }).map(e => e.id), ['a']);
+  assert.deepEqual(S(es, { cat: '식자재' }).map(e => e.id), ['a']);
+  assert.equal(L.itemWord('(지난달 복사) (지난달 복사) 양파 1망'), '양파');
+  assert.deepEqual(L.byItem(S(es, { kind: 'expense' })), [['양파', 35000]]);
+  assert.ok(L.keywords(es[0]).includes('양파') && L.keywords(es[0]).includes('2026-12'));
+  console.log('ok — v2.3 검색 점검 통과');
+}

@@ -168,3 +168,71 @@ table.j td.n { text-align: right; white-space: nowrap; }
 body.muse [data-del], body.muse [data-preset], body.muse #btnAddConn { display: none !important; }
 .notice.rule { font-size: 15px; line-height: 1.55; color: var(--espresso); background: var(--butter); border: 2px solid var(--brass); padding: 12px 14px; }
 .tag.ok { background: #dfead9; color: #3d5a34; }
+
+/* ───── v2.3 진입 화면 · 전체 페이지 연결 안내 ───── */
+body.gate nav.tabs, body.gate #fab { display: none; }
+.gate-wrap { padding: 18px 0 40px; text-align: center; }
+.gate-wrap .card { text-align: left; }
+.gate-logo { width: 72px; height: 72px; border-radius: 20px; box-shadow: 0 6px 18px rgba(30,28,24,.15); }
+.gate-sum { display: flex; justify-content: center; gap: 6px; margin: 6px 0 10px; }
+.btn.gate-go { margin-top: 16px; padding: 18px; font-size: 20px; font-family: 'Jua', sans-serif; letter-spacing: .5px; border-radius: 18px;
+  background: linear-gradient(135deg, var(--espresso), #3a352d); box-shadow: 0 8px 22px rgba(30,28,24,.25), inset 0 0 0 2px var(--brass); }
+.fullpop { position: fixed; inset: 0; z-index: 60; background: rgba(244,241,236,.96); backdrop-filter: blur(6px); overflow-y: auto; animation: fpIn .25s ease-out; }
+.fp-in { max-width: 520px; margin: 0 auto; padding: 32px 18px 40px; text-align: center; }
+.fp-in h2 { font-family: 'Jua', sans-serif; font-size: 24px; margin: 14px 0 6px; }
+.fp-in .card { text-align: left; }
+.fp-in .it .btn.sm { width: auto; flex: none; }
+.fp-skip { justify-content: center; gap: 8px; margin-top: 14px; font-size: 14px; }
+@keyframes fpIn { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
+
+/* ───── 계기판 ───── */
+.gauges { margin: 10px 0 4px; }
+.g-title { font-family: 'Jua', sans-serif; font-size: 16px; margin-bottom: 6px; }
+.g-row { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+@media (max-width: 420px) { .g-row { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.gauge { background: var(--card); border-radius: 16px; padding: 8px 6px 8px; text-align: center; box-shadow: 0 1px 3px rgba(30,28,24,.08); border: 1px solid var(--cream); min-width: 0; }
+.gauge svg { width: 100%; max-width: 96px; display: block; margin: 0 auto; }
+.g-bg { fill: none; stroke: var(--cream); stroke-width: 9; stroke-linecap: round; }
+.g-fg { fill: none; stroke-width: 9; stroke-linecap: round; }
+.gauge b { display: block; font-size: 16px; margin-top: -4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.gauge span { display: block; font-size: 12px; font-weight: 700; color: var(--muted-ink); }
+.gauge small { display: block; font-size: 10.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* ───── 책장 넘기기: 달력 → 전체 기능 페이지 ───── */
+.pager { display: flex; overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none; align-items: flex-start; overscroll-behavior-x: contain; }
+.pager::-webkit-scrollbar { display: none; }
+.pg { flex: 0 0 100%; min-width: 0; scroll-snap-align: start; scroll-snap-stop: always; }
+.edge { position: fixed; right: 0; top: 46%; z-index: 25; border: 0; border-radius: 14px 0 0 14px; padding: 10px 3px 8px 6px;
+  background: linear-gradient(90deg, var(--butter), var(--brass)); color: var(--espresso); box-shadow: -4px 0 14px rgba(30,28,24,.22); animation: edgeNudge 2.4s ease-in-out infinite; }
+.edge span { display: block; font-size: 22px; line-height: 1; font-weight: 700; }
+.edge small { display: block; font-size: 10px; font-weight: 700; writing-mode: vertical-rl; margin-top: 4px; }
+.edge::before { content: ''; position: absolute; left: -10px; top: 0; bottom: 0; width: 10px; background: repeating-linear-gradient(180deg, #fffdf9 0 3px, #e9e3d8 3px 5px); border-radius: 6px 0 0 6px; }
+.edge.back { animation: none; }
+@keyframes edgeNudge { 0%, 100% { transform: translateX(0); } 50% { transform: translateX(-6px); } }
+.dots { position: fixed; left: 0; right: 0; bottom: calc(66px + env(safe-area-inset-bottom)); z-index: 25; display: flex; justify-content: center; gap: 6px; pointer-events: none; }
+.dots i { width: 8px; height: 8px; border-radius: 50%; background: var(--rule); pointer-events: auto; cursor: pointer; }
+.dots i.on { background: var(--espresso); width: 20px; border-radius: 4px; }
+.tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.tile { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; min-height: 132px; padding: 14px 8px; border-radius: 20px;
+  background: var(--card); border: 1px solid var(--cream); box-shadow: 0 2px 6px rgba(30,28,24,.08); text-decoration: none; color: var(--ink); text-align: center; }
+.tile span { font-size: 44px; line-height: 1; }
+.tile b { font-size: 16px; }
+.tile:active { transform: scale(.98); }
+
+/* ───── 달력 칸: 메모·스티커 / 날짜 상세: 스티커·메모 ───── */
+.cal-d .m { font-size: 9.5px; color: var(--muted-ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: left; }
+.cal-d .stks { display: flex; gap: 1px; justify-content: flex-start; }
+.cal-d .stks img { width: 16px; height: 16px; }
+.day-stk { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 10px; }
+.day-stk .btn.sm { width: auto; }
+.stk-b { border: 0; background: var(--cream); border-radius: 12px; padding: 4px; line-height: 0; }
+.stk-b img { width: 36px; height: 36px; }
+.stk-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 6px; margin: 10px 0; }
+.stk-grid .stk-b img { width: 100%; height: auto; }
+.seg.wrap { flex-wrap: wrap; }
+.seg.wrap button { flex: 1 0 auto; font-size: 13px; }
+
+/* ───── 3D 가게 · 게시판 ───── */
+.s3d { height: min(70vh, 560px); border-radius: 18px; overflow: hidden; background: var(--cream); touch-action: none; }
+.post-body { white-space: pre-wrap; font-size: 14px; margin-top: 4px; }
+.it.post { align-items: flex-start; }

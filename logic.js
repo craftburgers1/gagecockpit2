@@ -1,5 +1,5 @@
 // 가게콕핏2 — 계산 규칙(화면과 무관한 순수 함수). test.mjs 가 이 파일을 검사한다.
-export const VERSION = '2.2.0'; // 버전은 여기 한 곳만. 모든 화면이 이 값을 읽는다.
+export const VERSION = '2.3.0'; // 버전은 여기 한 곳만. 모든 화면이 이 값을 읽는다.
 
 export const SALES_TYPES = { hall: '홀', takeout: '포장', delivery: '배달', shop: '쇼핑' };
 
@@ -150,7 +150,7 @@ export function toCSV(entries, connName) {
   const head = ['날짜', '구분', '매출구분/카테고리', '가게/개인', '금액', '결제', '연결', '메모', '상태', '입력'];
   const rows = entries.slice().sort((a, b) => a.date.localeCompare(b.date)).map(e => [e.date, e.kind === 'sales' ? '매출' : '지출',
     e.kind === 'sales' ? SALES_TYPES[e.salesType] || '홀' : e.category, e.scope === 'personal' ? '개인' : '가게', e.amount, e.pay || '',
-    connName(e.conn), e.memo, e.status === 'confirmed' ? '확정' : '확인 대기', e.by === 'muse' ? 'Muse' : '사장님']);
+    connName(e.conn), e.memo, e.status === 'confirmed' ? '확정' : '확인 대기', e.by === 'muse' || e.by === 'agent' ? '에이전트' : '사장님']);
   return '﻿' + [head, ...rows].map(r => r.map(q).join(',')).join('\n');
 }
 
@@ -169,4 +169,32 @@ export function monthGrid(ym) {
   const cells = Array(lead).fill(null).concat(Array.from({ length: dim }, (_, i) => `${ym}-${String(i + 1).padStart(2, '0')}`));
   while (cells.length % 7) cells.push(null);
   return cells;
+}
+
+// ───────── v2.3 검색: 품목·매출/매입·날짜·카테고리·가게/개인. 저장할 때 kw(검색어 배열)도 같이 넣어 Firestore에서도 찾을 수 있게 ─────────
+// 품목 = 메모의 첫 낱말(괄호·'(지난달 복사)' 접두 제외)
+export function itemWord(memo) {
+  const m = String(memo || '').replace(/^(?:\s*[(（]\s*지난\s*달\s*복사\s*[)）])+\s*/, '').replace(/[(（][^)）]*[)）]/g, ' ').trim();
+  return m.split(/\s+/)[0] || '';
+}
+export function keywords(e) {
+  const words = String(e.memo || '').toLowerCase().replace(/[(),·/]/g, ' ').split(/\s+/).filter(w => w.length > 1);
+  return [...new Set([e.kind, e.scope || 'store', e.category, e.date, ymOf(e.date || ''), itemWord(e.memo).toLowerCase(), ...words].filter(Boolean))].slice(0, 30);
+}
+// f = { q, kind: 'sales'|'expense'|'', cat, scope: 'store'|'personal'|'', from, to }  (확정·확인 대기 모두, 영수증 '분류 전'은 제외)
+export function searchEntries(entries, f = {}) {
+  const q = String(f.q || '').trim().toLowerCase();
+  return entries.filter(e => e.status !== 'receipt'
+    && (!f.kind || e.kind === f.kind)
+    && (!f.cat || e.category === f.cat)
+    && (!f.scope || (e.scope || 'store') === f.scope)
+    && (!f.from || e.date >= f.from) && (!f.to || e.date <= f.to)
+    && (!q || [e.memo, e.category, e.date].join(' ').toLowerCase().includes(q)))
+    .sort((a, b) => b.date.localeCompare(a.date));
+}
+// 품목별 합계(많이 쓴 순)
+export function byItem(list) {
+  const out = {};
+  for (const e of list) { const w = itemWord(e.memo) || e.category || '기타'; out[w] = (out[w] || 0) + (Number(e.amount) || 0); }
+  return Object.entries(out).sort((a, b) => b[1] - a[1]);
 }
