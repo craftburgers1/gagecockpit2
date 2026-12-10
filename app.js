@@ -258,7 +258,7 @@ async function shareFlow(t, c) {
     <p class="notice rule" id="tip-text">공유하기 화면이 나오면 <b>${a.ko}앱</b>을 선택하고, <b>${a.ko}앱</b>에 자동입력된 채팅창의 내용을 엔터 눌러 명령하세요</p>
     <label class="row" style="gap:8px"><input type="checkbox" id="tip-hide"><span>다시 보지 않기</span></label>
     <div class="btns"><button class="btn" id="tip-go">📤 AI에게 시키기</button><button class="btn sub" id="tip-copy">📋 복사하기</button></div>`);
-  document.querySelectorAll('[data-tag]').forEach(b => b.onclick = async () => { S.settings.agent = b.dataset.tag; await saveSettings(); shareFlow(agentText(c, S.settings.inbox), c); });
+  document.querySelectorAll('[data-tag]').forEach(b => b.onclick = async () => { S.settings.agent = b.dataset.tag; await saveSettings(); route(); shareFlow(agentText(c, S.settings.inbox), c); });
   const hide = async () => { if ($('#tip-hide').checked) { S.settings.hideShareTip = true; await saveSettings(); } };
   $('#tip-go').onclick = async () => { const p = doShare(t); closeDialog(); await p; hide(); };
   $('#tip-copy').onclick = async () => { await copyText(t); markHanded(); hide(); };
@@ -278,7 +278,7 @@ async function handoff(c, quiet) {
     <label class="f" for="h-text">보낼 문구 (비밀번호 없음)</label><textarea class="i" id="h-text" rows="10" readonly>${esc(t)}</textarea>
     ${ib?.local ? '<div class="muted small">체험 모드에서는 입력함이 이 기기에서만 열려요. 다른 기기의 에이전트가 쓰려면 구글 로그인이 필요해요.</div>' : ''}
     <div class="btns"><button class="btn" id="h-share">📤 AI에게 시키기</button><button class="btn sub" id="h-copy">📋 복사하기</button></div>`);
-  document.querySelectorAll('[data-ag]').forEach(b => b.onclick = async () => { S.settings.agent = b.dataset.ag; await saveSettings(); handoff(c); });
+  document.querySelectorAll('[data-ag]').forEach(b => b.onclick = async () => { S.settings.agent = b.dataset.ag; await saveSettings(); route(); handoff(c); });
   $('#h-copy').onclick = async () => { await copyText(t); markHanded(); };
   $('#h-share').onclick = () => { if (S.settings.hideShareTip) doShare(t); else shareFlow(t, c); };
   if (quiet) toast('공유 목록을 열지 못했어요. [📤 AI에게 시키기]를 한 번 더 눌러 주세요');
