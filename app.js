@@ -1,6 +1,7 @@
 // 가게콕핏2 화면. 앱 안에는 AI가 없다: 숫자 수집·입력·분류는 밖의 에이전트(Muse·Pickle)가, 사장님은 확인만.
 import * as L from './logic.js';
 import * as DB from './store.js';
+import { STICKER_PACKS } from './stickers.js';
 
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -21,7 +22,7 @@ const ORIGIN = location.origin + location.pathname.replace(/[^/]*$/, '');
 
 const DEFAULT_SETTINGS = () => ({ storeName: '', connections: [], fixed: [], customCats: [], pays: ['카드', '현금', '계좌이체'],
   notifyTime: '22:00', closed: {}, agent: 'muse', autoAccept: false, inbox: null, onboard: { startedAt: Date.now(), museCopied: false, doneAt: null } });
-let S = { entries: [], settings: DEFAULT_SETTINGS(), inbox: [] };
+let S = { entries: [], settings: DEFAULT_SETTINGS(), inbox: [], days: {} };
 let listMonth = null, listFilter = 'all', closeDate = null, listMode = 'list';
 
 function toast(msg) { document.querySelectorAll('.toast').forEach(x => x.remove()); const t = document.createElement('div'); t.className = 'toast'; t.textContent = msg; document.body.appendChild(t); setTimeout(() => t.remove(), 2200); }
@@ -29,7 +30,7 @@ const conn = id => S.settings.connections.find(c => c.id === id);
 const connName = id => conn(id)?.name || '';
 const cats = () => L.allCats(S.settings.customCats);
 
-async function save(e) { const i = S.entries.findIndex(x => x.id === e.id); if (i >= 0) S.entries[i] = e; else S.entries.push(e); await DB.putEntry(e); }
+async function save(e) { e = { ...e, kw: L.keywords(e) }; const i = S.entries.findIndex(x => x.id === e.id); if (i >= 0) S.entries[i] = e; else S.entries.push(e); await DB.putEntry(e); }
 async function remove(id) { S.entries = S.entries.filter(e => e.id !== id); await DB.delEntry(id); }
 async function saveSettings() { await DB.saveSettings(S.settings); }
 
@@ -57,11 +58,13 @@ async function start() {
   const d = await DB.loadAll();
   S.entries = d.entries; S.settings = Object.assign(DEFAULT_SETTINGS(), d.settings || {});
   if (!d.settings) await saveSettings();
+  S.days = await DB.loadDays().catch(e => (console.warn('days', e), {}));
   await ensureFixed();
   await refreshInbox();
   $('#hdrMode').textContent = DB.modeLabel();
   if (!started) { started = true; addEventListener('hashchange', route); setInterval(checkNotify, 60000);
     addEventListener('visibilitychange', async () => { if (document.visibilityState === 'visible' && !$('#dlg').open) { if (await refreshInbox()) route(); } }); }
+  if (!location.hash && BY !== 'muse') history.replaceState(null, '', '#gate'); // 앱에 들어오면 연결 상태 화면부터
   route();
 }
 // 이번 달 고정비를 템플릿에서 한 번만 만든다(정해진 id라 중복 없음)
@@ -73,9 +76,12 @@ async function ensureFixed() {
 
 function route() {
   const r = (location.hash || '#cockpit').slice(1).split('?')[0]; // '#close?2026-12-09' 처럼 뒤에 값이 붙어도 화면 이름만
-  const views = { cockpit, close: closeView, list: listView, analysis, settings, hub, receipts, agent: agentView, help: helpView };
+  if (stop3d) { stop3d(); stop3d = null; }
+  $('#fullpop')?.remove();
+  document.body.classList.toggle('gate', r === 'gate');
+  const views = { gate, cockpit, close: closeView, list: listView, analysis, settings, hub, receipts, agent: agentView, help: helpView, search: searchView, board: boardView, store3d: store3dView };
   (views[r] || cockpit)();
-  const tab = { hub: 'cockpit', receipts: 'list', agent: 'cockpit', help: 'settings' }[r] || r;
+  const tab = { hub: 'cockpit', receipts: 'list', agent: 'cockpit', help: 'settings', search: 'cockpit', board: 'cockpit', store3d: 'cockpit' }[r] || r;
   document.querySelectorAll('nav.tabs a').forEach(a => a.setAttribute('aria-current', a.getAttribute('href') === '#' + tab ? 'page' : 'false'));
   $('#storeName').textContent = S.settings.storeName || '스마트 가계부';
   $('#hdrDate').textContent = new Date().toLocaleDateString('ko-KR', { month: 'long', day: 'numeric', weekday: 'short' });
@@ -120,7 +126,8 @@ function cockpit() {
       <li class="${step3 ? 'done' : ''}">${step3 ? '✓' : ''} 오늘 숫자 확인 — 마감 화면에서 [맞아요]</li>
     </ol><div class="muted small">시작한 지 ${Math.max(0, Math.round((Date.now() - ob.startedAt) / 60000))}분</div></div>`;
 
-  view(`
+  view(`<div class="pager" id="pager"><section class="pg" aria-label="달력 홈">
+    ${gaugesHtml()}
     <div class="quick"><a href="#agent">🤖 AI 에이전트가 해야 할 일</a><a href="#help">처음 사용하세요?</a></div>
     <div class="today" aria-label="오늘 숫자">
       <div class="k"><b>오늘 매출</b><span>${won(t.sales)}</span></div>
@@ -152,8 +159,11 @@ function cockpit() {
       <div class="row"><div class="grow">예상 지출 (고정비 포함)</div><b>${won(fc.expense)}</b></div>
       <div class="row"><div class="grow">예상 순이익</div><b>${signed(fc.net)}</b></div><div class="muted small">지금까지의 하루 평균으로 계산한 추정이에요.</div>`
       : `<b>과거 데이터 부족</b><div class="muted">지난 2개월 기록이 쌓이면 월말 예측을 보여 드려요. 지금 기록된 날: ${recordedDays}일</div>`}</div>
-  `);
+    </section>${featurePagesHtml()}</div>
+    <button class="edge" id="edge" aria-label="다음 페이지로 넘기기"><span>›</span><small>넘기기</small></button>
+    <div class="dots" id="dots">${[0, 1, 2].map(i => `<i data-pg="${i}"></i>`).join('')}</div>`);
   bindCalendar();
+  bindPager();
   $('#btnAgent').onclick = () => handoff();
 }
 
@@ -169,16 +179,19 @@ function calendarHtml() {
     const pend = S.entries.some(e => e.date === d && (e.status === 'pending' || e.status === 'receipt')) || S.inbox.some(it => it.date === d);
     const plan = d > today && S.entries.some(e => e.date === d && e.fixedTpl);
     const cls = [d === today && 'today', d > today && 'future', t.sales || t.expense ? (t.net >= 0 ? 'pos' : 'neg') : ''].filter(Boolean).join(' ');
+    const day = S.days[d] || {}, first = S.entries.find(e => e.date === d && e.memo && e.status !== 'receipt');
+    const note = day.memo || (first ? L.itemWord(first.memo) : '');
     return `<button class="cal-d ${cls}" data-day="${d}" aria-label="${Number(d.slice(8))}일 매출 ${won(t.sales)} 지출 ${won(t.expense)} 순이익 ${won(t.net)}">
       <span class="n">${Number(d.slice(8))}${S.settings.closed[d] ? '<i class="ck">✓</i>' : ''}${pend ? '<i class="dot"></i>' : ''}</span>
-      ${t.sales ? `<span class="s">+${L.compactWon(t.sales)}</span>` : ''}${t.expense ? `<span class="e">−${L.compactWon(t.expense)}</span>` : ''}${plan ? '<span class="p">예정</span>' : ''}</button>`;
+      ${t.sales ? `<span class="s">+${L.compactWon(t.sales)}</span>` : ''}${t.expense ? `<span class="e">−${L.compactWon(t.expense)}</span>` : ''}${plan ? '<span class="p">예정</span>' : ''}
+      ${note ? `<span class="m">${day.memo ? '📝' : ''}${esc(note.slice(0, 8))}</span>` : ''}${(day.stickers || []).length ? `<span class="stks">${day.stickers.slice(0, 2).map(x => `<img src="stickers/${esc(x)}.webp" alt="">`).join('')}</span>` : ''}</button>`;
   }).join('');
   return `<section class="cal" aria-label="월 달력">
     <div class="cal-h"><button class="ib" id="calPrev" aria-label="이전 달">‹</button><b>${y}년 ${m}월</b><button class="ib" id="calNext" aria-label="다음 달">›</button>
       <button class="ib" id="calToday" ${calYm === L.ymOf(today) ? 'disabled' : ''}>오늘</button></div>
     <div class="cal-g">${['일', '월', '화', '수', '목', '금', '토'].map(w => `<div class="cal-w">${w}</div>`).join('')}${cells}</div>
     <div class="cal-sum"><span>매출 <b class="plus">${won(mt.sales)}</b></span><span>지출 <b class="minus">${won(mt.expense)}</b></span><span>순이익 <b>${signed(mt.sales - mt.expense)}</b></span></div>
-    <div class="muted small">초록 글씨 = 매출 · 주황 글씨 = 지출 · 칸 색 = 남음/손해 · 노란 점 = 확인 대기 · ✓ = 마감</div>
+    <div class="muted small">초록 글씨 = 매출 · 주황 글씨 = 지출 · 칸 색 = 남음/손해 · 노란 점 = 확인 대기 · ✓ = 마감 · 날짜를 누르면 스티커·메모·금액 입력</div>
   </section>`;
 }
 function bindCalendar() {
@@ -189,15 +202,101 @@ function bindCalendar() {
 }
 function dayDetail(d) {
   const today = TODAY(), t = L.dayTotals(S.entries, d, today);
+  const day = S.days[d] || {};
   const es = S.entries.filter(e => e.date === d).sort((a, b) => (a.kind === b.kind ? 0 : a.kind === 'sales' ? -1 : 1));
   dialog(`${Number(d.slice(5, 7))}월 ${Number(d.slice(8))}일 (${'일월화수목금토'[new Date(d + 'T00:00').getDay()]})`, `
     <div class="today" style="margin-top:4px"><div class="k"><b>매출</b><span>${won(t.sales)}</span></div><div class="k"><b>지출</b><span>${won(t.expense)}</span></div><div class="k net"><b>순이익</b><span>${signed(t.net)}</span></div></div>
     <div class="muted small" style="margin-top:6px">${S.settings.closed[d] ? '✓ 마감 완료' : d <= today ? '마감 전' : '아직 오지 않은 날'}${t.personal ? ` · 개인 생활비 ${won(t.personal)} 별도` : ''}</div>
     <div class="list" style="margin-top:6px">${es.map(itemRow).join('') || '<div class="muted" style="padding:12px 0">이 날 기록이 없어요.</div>'}</div>
-    <div class="btns">${d <= today ? `<a class="btn sub" style="text-align:center;text-decoration:none" href="#close?${d}" id="dd-close">이 날 마감 화면</a>` : ''}<button class="btn line" id="dd-add">＋ 추가</button></div>`);
+    ${BY === 'muse' ? '' : `<div class="day-stk">${(day.stickers || []).map(x => `<button class="stk-b" data-rmstk="${esc(x)}" aria-label="스티커 떼기"><img src="stickers/${esc(x)}.webp" alt=""></button>`).join('')}
+      <button class="btn line sm" id="dd-stk">🌟 스티커 붙이기</button></div>
+    <label class="f" for="dd-memo">📝 다이어리 메모</label><textarea class="i" id="dd-memo" rows="3" maxlength="1000" placeholder="오늘 가게 이야기, 날씨, 손님 이야기…">${esc(day.memo || '')}</textarea>
+    <button class="btn sub sm" style="margin-top:6px" id="dd-memo-save">메모 저장</button>`}
+    <label class="f" for="dd-q-amt">💰 금액 바로 넣기</label>
+    <div class="row"><select class="i" id="dd-q-kind" style="width:auto"><option value="sales">매출</option><option value="expense">지출</option></select>
+      <select class="i" id="dd-q-cat" style="width:auto;display:none" aria-label="지출 카테고리">${[...cats().variable, ...cats().fixed, ...cats().personal].map(c => `<option>${esc(c)}</option>`).join('')}</select>
+      <input class="i grow" id="dd-q-amt" inputmode="numeric" placeholder="금액" style="min-width:0"></div>
+    <div class="row" style="margin-top:6px"><input class="i grow" id="dd-q-memo" placeholder="메모 (지출은 품목을 맨 앞에, 예: 양파 10kg)" style="min-width:0"><button class="btn sm" id="dd-q-save">넣기</button></div>
+    <div class="btns">${d <= today ? `<a class="btn sub" style="text-align:center;text-decoration:none" href="#close?${d}" id="dd-close">이 날 마감 화면</a>` : ''}<button class="btn line" id="dd-add">＋ 자세히 추가</button></div>`);
   bindRows();
   $('#dd-close') && ($('#dd-close').onclick = () => closeDialog());
   $('#dd-add').onclick = () => openEntry(null, { date: d });
+  $('#dd-q-save').onclick = async () => {
+    const amount = Number($('#dd-q-amt').value.replace(/[^\d]/g, '')) || 0, kind = $('#dd-q-kind').value, memo = $('#dd-q-memo').value.trim();
+    if (!amount) return toast('금액을 넣어 주세요');
+    if (BY === 'muse' && (d < YESTERDAY() || d > today)) return toast('에이전트는 오늘·어제 거래만 넣을 수 있어요');
+    const cat = $('#dd-q-cat').value, e = kind === 'sales' ? { kind, salesType: 'hall', category: L.SALES_TYPES.hall, scope: 'store' } : { kind, category: cat, scope: cats().personal.includes(cat) ? 'personal' : 'store' };
+    await save({ id: uid(), date: d, amount, memo, pay: '', conn: null, ...e, status: BY === 'muse' ? 'pending' : 'confirmed', by: BY });
+    toast(`${kind === 'sales' ? '매출' : '지출(' + e.category + ')'} ${won(amount)} 넣었어요`); dayDetail(d); cockpit();
+  };
+  $('#dd-q-kind').onchange = () => { $('#dd-q-cat').style.display = $('#dd-q-kind').value === 'expense' ? '' : 'none'; };
+  $('#dd-q-memo').oninput = () => { const c = L.suggestCat($('#dd-q-memo').value); if (c) $('#dd-q-cat').value = c; };
+  if (BY === 'muse') return;
+  $('#dd-memo-save').onclick = async () => { await saveDay(d, { memo: $('#dd-memo').value.trim() }); toast('메모를 저장했어요'); cockpit(); };
+  $('#dd-stk').onclick = () => stickerPicker(d);
+  document.querySelectorAll('[data-rmstk]').forEach(b => b.onclick = async () => { await saveDay(d, { stickers: (S.days[d]?.stickers || []).filter(x => x !== b.dataset.rmstk) }); dayDetail(d); cockpit(); });
+}
+async function saveDay(d, patch) {
+  const v = { stickers: [], memo: '', ...(S.days[d] || {}), ...patch };
+  const keep = v.stickers.length || v.memo;
+  if (keep) S.days[d] = v; else delete S.days[d];
+  await DB.putDay(d, keep ? v : null);
+}
+let stkPack = STICKER_PACKS[0].id;
+function stickerPicker(d) {
+  const p = STICKER_PACKS.find(x => x.id === stkPack);
+  dialog('스티커 붙이기', `<div class="seg wrap">${STICKER_PACKS.map(x => `<button aria-pressed="${x.id === stkPack}" data-pack="${x.id}">${esc(x.name)}</button>`).join('')}</div>
+    <div class="stk-grid">${p.items.map(([emo, slug]) => `<button class="stk-b" data-stk="${slug}" aria-label="${emo}"><img src="stickers/${slug}.webp" alt="${emo}" loading="lazy"></button>`).join('')}</div>
+    <div class="muted small">한 날짜에 4개까지 · 붙인 스티커를 누르면 떼져요 · 그림: Microsoft Fluent Emoji (MIT)</div>
+    <button class="btn line" style="margin-top:8px" id="stk-back">← 날짜로 돌아가기</button>`);
+  document.querySelectorAll('[data-pack]').forEach(b => b.onclick = () => { stkPack = b.dataset.pack; stickerPicker(d); });
+  document.querySelectorAll('[data-stk]').forEach(b => b.onclick = async () => {
+    const cur = S.days[d]?.stickers || [];
+    if (cur.length >= 4) return toast('한 날짜에 4개까지 붙일 수 있어요');
+    await saveDay(d, { stickers: [...cur, b.dataset.stk] }); toast('붙였어요'); dayDetail(d); cockpit();
+  });
+  $('#stk-back').onclick = () => dayDetail(d);
+}
+
+// ───────── 계기판: 이번 달 매출·매입·영업이익·영업이익률 ─────────
+function gauge(label, val, frac, color, sub) {
+  const f = Math.max(0, Math.min(1, frac || 0)), a = Math.PI * (1 - f), x = (50 + 40 * Math.cos(a)).toFixed(1), y = (50 - 40 * Math.sin(a)).toFixed(1);
+  return `<div class="gauge" role="img" aria-label="${label} ${val}, ${sub}"><svg viewBox="0 0 100 56" aria-hidden="true"><path d="M10 50 A40 40 0 0 1 90 50" class="g-bg"/>
+    ${f > 0 ? `<path d="M10 50 A40 40 0 0 1 ${x} ${y}" class="g-fg" style="stroke:${color}"/>` : ''}<circle cx="${x}" cy="${y}" r="4" fill="${color}"/></svg>
+    <b>${val}</b><span>${label}</span><small>${sub}</small></div>`;
+}
+function gaugesHtml() {
+  const today = TODAY(), ym = L.ymOf(today), t = L.monthTotals(S.entries, ym, today), pv = L.monthTotals(S.entries, L.addMonths(ym, -1), today);
+  const profit = t.sales - t.expense, rate = t.sales ? profit / t.sales : 0, pct = x => Math.round(x * 100) + '%', cw = n => (n < 0 ? '−' : '') + L.compactWon(Math.abs(n)) + '원';
+  return `<section class="gauges" aria-label="이번 달 계기판"><div class="g-title">${Number(ym.slice(5))}월 계기판 <span class="muted small">확정된 실제 금액 · 오늘까지</span></div><div class="g-row">
+    ${gauge('이번 달 매출', cw(t.sales), t.sales / Math.max(pv.sales, t.sales, 1), 'var(--sage)', pv.sales ? `지난달 ${L.compactWon(pv.sales)}원의 ${pct(t.sales / pv.sales)}` : '지난달 기록 없음')}
+    ${gauge('매입·지출 (가게)', cw(t.expense), t.sales ? t.expense / t.sales : (t.expense ? 1 : 0), 'var(--apricot)', t.sales ? `매출의 ${pct(t.expense / t.sales)}` : '매출 없음')}
+    ${gauge('영업이익', cw(profit), t.sales ? Math.max(0, profit) / t.sales : 0, profit < 0 ? '#c2562b' : 'var(--brass)', profit < 0 ? '손해 중' : '매출 − 가게 지출')}
+    ${gauge('영업이익률', t.sales ? pct(rate) : '-', rate / 0.5, rate < 0 ? '#c2562b' : 'var(--espresso)', '눈금 끝 = 50%')}
+  </div></section>`;
+}
+
+// ───────── 오른쪽으로 넘기는 전체 기능 페이지 ─────────
+const TILES = [
+  [['🔎', '매입한 물건 검색', '#search?kind=expense'], ['💰', '매출 검색', '#search?kind=sales'], ['✅', '마감 · 에이전트 입력함', '#close'], ['📒', '내역 · 복식 장부', '#list'], ['📊', '분석', '#analysis'], ['📷', '영수증함', '#receipts']],
+  [['💬', '사장님 게시판', '#board'], ['🏪', '3D 가게 입장', '#store3d'], ['🔌', '연결 상태 · 연결 허브', '#hub'], ['🤖', 'AI 에이전트가 해야 할 일', '#agent'], ['⚙️', '설정 · 백업 · 내보내기', '#settings'], ['🐱', '처음 사용하세요?', '#help']],
+];
+function featurePagesHtml() {
+  return TILES.map((page, i) => `<section class="pg" aria-label="전체 기능 ${i + 1}/${TILES.length}"><h2>전체 기능 <span class="muted">${i + 1}/${TILES.length}</span></h2>
+    <div class="tiles">${page.map(([ic, name, href]) => `<a class="tile" href="${href}"><span>${ic}</span><b>${name}</b></a>`).join('')}</div>
+    <div class="muted small" style="margin-top:10px">${i < TILES.length - 1 ? '← 달력으로 · 더 넘기면 다음 기능 →' : '← 달력으로 돌아가려면 왼쪽으로 넘기세요'}</div></section>`).join('');
+}
+let pagerIdx = 0;
+function bindPager() {
+  const pg = $('#pager'), n = pg.children.length;
+  const sync = () => { pagerIdx = Math.round(pg.scrollLeft / Math.max(1, pg.clientWidth));
+    document.querySelectorAll('#dots i').forEach((d, i) => d.classList.toggle('on', i === pagerIdx));
+    $('#edge').classList.toggle('back', pagerIdx === n - 1); $('#edge').querySelector('small').textContent = pagerIdx === n - 1 ? '달력' : '넘기기'; $('#edge').querySelector('span').textContent = pagerIdx === n - 1 ? '‹' : '›'; };
+  pg.scrollLeft = pagerIdx * pg.clientWidth; sync();
+  pg.addEventListener('scroll', () => requestAnimationFrame(sync), { passive: true });
+  const go = i => pg.scrollTo({ left: i * pg.clientWidth, behavior: 'smooth' });
+  $('#edge').onclick = () => go(pagerIdx === n - 1 ? 0 : pagerIdx + 1);
+  document.querySelectorAll('#dots i').forEach(d => d.onclick = () => go(Number(d.dataset.pg)));
 }
 
 // ───────── 🤖 에이전트 안내 · 원탭 맡기기 ─────────
@@ -287,7 +386,7 @@ async function handoff(c, quiet) {
 async function addAndHandoff(c) {
   c.status = c.status === 'connected' ? 'connected' : 'pending'; c.addedAt = c.addedAt || Date.now();
   if (!conn(c.id)) S.settings.connections.push(c);
-  await saveSettings(); if (location.hash.startsWith('#hub')) hub();
+  await saveSettings(); refreshConnUI();
   let ib = null;
   try { ib = await ensureInbox(); } catch (e) { console.warn('inbox', e); return handoff(c); }
   shareFlow(agentText(c, ib), c);
@@ -313,6 +412,7 @@ const TOUR = [
   ['#btnAgent', '이 버튼을 누르고 [📤 AI에게 시키기]로 에이전트를 고르거나, [📋 복사하기] 후 붙여넣으면 끝이에요.'],
   ['nav.tabs a[href="#close"]', '에이전트가 입력함에 넣은 숫자는 「마감」에서 [마감 확인]을 눌러야 장부에 들어가요.'],
   ['#fab', '영수증은 📷로 찍기만 하세요. 분류된 걸 보고 [맞아요] 한 번이에요.'],
+  ['#edge', '달력을 오른쪽으로 넘기면 검색·게시판·3D 가게 등 모든 기능이 큰 버튼으로 있어요.'],
 ];
 function maybeTour() {
   if (BY === 'muse' || localStorage.getItem('gc2_tour')) return;
@@ -638,12 +738,13 @@ function settings() {
     <div class="card small">가게콕핏2 앱 안에는 AI가 없어요. 수집·입력·분류는 Muse(또는 Pickle) 에이전트가 앱 밖에서 하고, 사장님은 확인만 해요.
       <label class="f">쓰는 에이전트</label><div class="seg" id="s-ag">${Object.entries(AGENTS).map(([k, a]) => `<button aria-pressed="${k === s.agent}" data-sag="${k}">${a.name}</button>`).join('')}</div>
       <label class="row" style="margin-top:10px;gap:8px"><input type="checkbox" id="s-auto" ${s.autoAccept ? 'checked' : ''}><span class="grow"><b>에이전트 항목 자동 수락</b> (확인 없이 바로 장부에 넣기) · 기본 꺼짐</span></label>
+      <label class="row" style="margin-top:6px;gap:8px"><input type="checkbox" id="s-ask" ${s.skipConnectAsk ? '' : 'checked'}><span class="grow">가게콕핏 입장할 때 연결 안내 보기</span></label>
       <label class="row" style="margin-top:6px;gap:8px"><input type="checkbox" id="s-tip" ${s.hideShareTip ? '' : 'checked'}><span class="grow">AI에게 시키기 전에 안내 팝업 보기</span></label>
       <div style="margin-top:10px">입력함: ${s.inbox && s.inbox.expiresAt > Date.now() ? `<code>${esc(ORIGIN)}?inbox=${esc(s.inbox.code)}</code> · ${fmtTime(s.inbox.expiresAt)}까지 <button class="btn line sm" id="s-ib-close">입력함 닫기</button>` : '없음 (맡기기를 누르면 24시간짜리가 생겨요)'}</div>
       <div style="margin-top:6px"><a href="#agent">🤖 AI 에이전트가 해야 할 일</a> · 사장님 브라우저를 같이 쓰는 에이전트용 입력 주소: <code>${esc(ORIGIN)}?by=muse</code></div></div>
 
     <div class="notice">가게콕핏2의 간소화 장부·복식 장부는 가게 운영 참고용이에요. 세무 신고용이 아니에요.</div>
-    <div class="card small"><div class="row"><div class="grow">버전</div><b>v${L.VERSION}</b></div><div class="row"><div class="grow">저장</div><span>${DB.modeLabel()}</span></div>
+    <div class="card small"><div class="row"><div class="grow">버전</div><b>v${L.VERSION}</b></div><div class="row"><div class="grow">저장</div><span>${DB.modeLabel()}</span></div><div class="row"><div class="grow">저장된 기록</div><span id="s-count">${S.entries.length.toLocaleString('ko-KR')}건</span></div>
       <button class="btn line" style="margin-top:10px" id="s-out">${DB.hasFirebase ? '로그아웃' : '처음 화면으로'}</button></div>`);
   const ss = async (msg) => { await saveSettings(); toast(msg || '저장했어요'); settings(); };
   $('#s-name-save').onclick = () => { s.storeName = $('#s-name').value.trim(); ss(); $('#storeName').textContent = s.storeName || '스마트 가계부'; };
@@ -666,6 +767,7 @@ function settings() {
     } catch (err) { toast('가져오기 실패: ' + err.message); }
   };
   document.querySelectorAll('[data-sag]').forEach(b => b.onclick = () => { s.agent = b.dataset.sag; ss(); });
+  $('#s-ask').onchange = e => { s.skipConnectAsk = !e.target.checked; ss(); };
   $('#s-tip').onchange = e => { s.hideShareTip = !e.target.checked; ss(); };
   $('#s-auto').onchange = async e => { s.autoAccept = e.target.checked; if (s.autoAccept) await refreshInbox(); ss(s.autoAccept ? '자동 수락을 켰어요. 에이전트 항목이 바로 장부에 들어가요' : '자동 수락을 껐어요'); };
   $('#s-ib-close') && ($('#s-ib-close').onclick = async () => { try { await DB.closeInbox(s.inbox.code); } catch (e) { console.warn(e); } s.inbox = null; ss('입력함을 닫았어요. 그 주소로는 더 못 넣어요'); });
@@ -800,6 +902,105 @@ async function inboxPage() {
   render();
 }
 
+// ───────── 진입 화면: 연결 상태 + [가게콕핏 입장] ─────────
+function gate() {
+  const cs = S.settings.connections, ok = cs.filter(c => c.status === 'connected').length;
+  view(`<div class="gate-wrap"><img src="icons/icon-192.png" alt="콕냥" class="gate-logo">
+    <h2>${esc(S.settings.storeName || '우리 가게')} 연결 상태</h2>
+    <div class="gate-sum"><span class="tag ok">연결됨 ${ok}</span><span class="tag wait">연결 중 ${cs.length - ok}</span>${S.inbox.length ? `<span class="tag">입력함 ${S.inbox.length}건</span>` : ''}</div>
+    <div class="card list">${cs.map(c => `<div class="it"><div class="c"><b>${esc(c.name)}</b> <span class="muted small">${L.CONN_TYPES[c.type]?.label || ''}</span> ${connState(c)}</div></div>`).join('')
+      || '<div class="muted">아직 연결이 없어요. 입장하면 쓰는 포스·배달앱을 AI에게 연결시킬 수 있어요.</div>'}</div>
+    <button class="btn gate-go" id="gateGo">가게콕핏 입장</button>
+    <a class="muted small" href="#hub" style="display:block;text-align:center;margin-top:10px">연결 허브에서 관리하기</a></div>`);
+  $('#gateGo').onclick = () => S.settings.skipConnectAsk ? enterCalendar() : connectAsk();
+}
+function enterCalendar() { $('#fullpop')?.remove(); pagerIdx = 0; calYm = null; location.hash = '#cockpit'; }
+let askSkip = false;
+function connectAsk() {
+  const a = AG(), cs = S.settings.connections, names = new Set(cs.map(c => c.name));
+  let el = $('#fullpop'); if (!el) { el = document.createElement('div'); el.id = 'fullpop'; el.className = 'fullpop'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-modal', 'true'); el.setAttribute('aria-labelledby', 'fp-h'); document.body.appendChild(el); }
+  el.innerHTML = `<div class="fp-in"><img src="icons/icon-192.png" alt="" class="gate-logo"><h2 id="fp-h" tabindex="-1">사용하는 사이트들을 AI에 연결 하셨나요?</h2>
+    <p class="muted">[AI에게 시키기]·[추가하기]를 누르면 ${a.ko}앱에게 연결을 맡겨요. 로그인은 사장님이 직접 하고, 비밀번호는 누구에게도 적지 않아요.</p>
+    <div class="card list">${cs.map(c => `<div class="it"><div class="c"><b>${esc(c.name)}</b> ${connState(c)}</div><button class="btn sm ${c.status === 'connected' ? 'sub' : ''}" data-fp-go="${c.id}">AI에게 시키기</button></div>`).join('')}
+      ${L.PRESETS.filter(p => p.type !== 'receipt' && !names.has(p.name)).map(p => `<div class="it"><div class="c"><b>${esc(p.name)}</b><small>${L.CONN_TYPES[p.type].label} · 추천 예시</small></div><button class="btn sm" data-fp-add="${esc(p.name)}">추가하기</button></div>`).join('')}</div>
+    <label class="row fp-skip"><input type="checkbox" id="fp-skip" ${askSkip ? 'checked' : ''}><span>다시 보지 않기 (다음부터 입장하면 달력이 바로 열려요)</span></label>
+    <button class="btn gate-go" id="fp-enter">달력 열기 →</button></div>`;
+  $('#fp-skip').onchange = e => { askSkip = e.target.checked; };
+  document.querySelectorAll('[data-fp-go]').forEach(b => b.onclick = () => { const c = conn(b.dataset.fpGo); c.status === 'connected' ? handoff(c) : addAndHandoff(c); });
+  document.querySelectorAll('[data-fp-add]').forEach(b => b.onclick = () => addAndHandoff({ id: uid(), ...L.PRESETS.find(x => x.name === b.dataset.fpAdd) }));
+  $('#fp-enter').onclick = async () => { if (askSkip) { S.settings.skipConnectAsk = true; await saveSettings(); } enterCalendar(); };
+  el.scrollTop = 0; $('#fp-h').focus();
+}
+function refreshConnUI() { if ($('#fullpop')) connectAsk(); else if (['#hub', '#gate'].some(h => location.hash.startsWith(h))) route(); }
+
+// ───────── 🔎 검색: 주소(#search?q=…&kind=…&cat=…&scope=…&from=…&to=…)에 조건이 남아 에이전트도 같은 검색을 열 수 있다 ─────────
+function searchView() {
+  const p = new URLSearchParams(location.hash.split('?')[1] || ''), f = Object.fromEntries(['q', 'kind', 'cat', 'scope', 'from', 'to'].map(k => [k, p.get(k) || '']));
+  const res = L.searchEntries(S.entries, f), C = cats(), today = TODAY();
+  const sales = res.filter(e => e.kind === 'sales'), exp = res.filter(e => e.kind === 'expense'), items = L.byItem(exp).slice(0, 8);
+  const set = patch => { const n = new URLSearchParams(Object.entries({ ...f, ...patch }).filter(([, v]) => v)); history.replaceState(null, '', '#search' + (n.toString() ? '?' + n : '')); searchView(); };
+  const range = { '이번 달': [L.ymOf(today) + '-01', today], '지난달': [L.addMonths(L.ymOf(today), -1) + '-01', L.addMonths(L.ymOf(today), -1) + '-' + String(L.daysIn(L.addMonths(L.ymOf(today), -1))).padStart(2, '0')], '최근 7일': [L.ymd(new Date(Date.now() - 6 * 864e5)), today], '전체 기간': ['', ''] };
+  view(`<h2>🔎 ${f.kind === 'expense' ? '매입한 물건 검색' : f.kind === 'sales' ? '매출 검색' : '검색'}</h2>
+    <div class="card">
+      <div class="row"><input class="i grow" id="sq" type="search" placeholder="품목·메모·카테고리 (예: 양파, 쿠팡)" value="${esc(f.q)}" style="min-width:0"><button class="btn sm" id="sgo">검색</button></div>
+      <div class="seg" style="margin-top:8px">${[['', '전체'], ['sales', '매출'], ['expense', '매입·지출']].map(([k, t]) => `<button aria-pressed="${f.kind === k}" data-sk="${k}">${t}</button>`).join('')}</div>
+      <div class="row" style="margin-top:8px"><select class="i grow" id="scat" aria-label="카테고리"><option value="">카테고리 전체</option>${[...C.variable, ...C.fixed, ...C.personal, ...Object.values(L.SALES_TYPES)].map(c => `<option ${c === f.cat ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>
+        <select class="i" id="ssc" style="width:auto" aria-label="가게/개인"><option value="">가게+개인</option><option value="store" ${f.scope === 'store' ? 'selected' : ''}>가게</option><option value="personal" ${f.scope === 'personal' ? 'selected' : ''}>개인</option></select></div>
+      <div class="row" style="margin-top:8px"><input class="i grow" type="date" id="sfrom" value="${f.from}" aria-label="시작 날짜" style="min-width:0"><span>~</span><input class="i grow" type="date" id="sto" value="${f.to}" aria-label="끝 날짜" style="min-width:0"></div>
+      <div class="chips" style="margin-top:8px">${Object.keys(range).map(k => `<button class="chip" data-rg="${k}">${k}</button>`).join('')}</div></div>
+    <div class="card"><div class="row"><div class="grow"><b>${res.length.toLocaleString('ko-KR')}건</b></div>${sales.length ? `<span class="plus">매출 ${won(L.sum(sales))}</span>` : ''}${exp.length ? `<span class="minus" style="margin-left:8px">지출 ${won(L.sum(exp))}</span>` : ''}</div>
+      ${items.length ? `<div class="muted small" style="margin-top:8px">품목별 많이 쓴 순</div>${items.map(([w, v]) => `<div class="row"><button class="ib" data-item="${esc(w)}">${esc(w)}</button><div class="grow"></div><span>${won(v)}</span></div>`).join('')}` : ''}</div>
+    <div class="card list">${res.slice(0, 200).map(itemRow).join('') || '<div class="muted">찾는 기록이 없어요.</div>'}</div>
+    ${res.length > 200 ? '<div class="muted small">처음 200건만 보여요. 조건을 좁혀 보세요.</div>' : ''}
+    <div class="muted small" style="margin-top:8px">이 검색 주소를 그대로 열면 같은 결과가 나와요(에이전트용): <code>${esc(ORIGIN + location.hash)}</code></div>`);
+  $('#sgo').onclick = () => set({ q: $('#sq').value.trim() });
+  $('#sq').onkeydown = e => { if (e.key === 'Enter') set({ q: $('#sq').value.trim() }); };
+  document.querySelectorAll('[data-sk]').forEach(b => b.onclick = () => set({ kind: b.dataset.sk }));
+  $('#scat').onchange = e => set({ cat: e.target.value }); $('#ssc').onchange = e => set({ scope: e.target.value });
+  $('#sfrom').onchange = e => set({ from: e.target.value }); $('#sto').onchange = e => set({ to: e.target.value });
+  document.querySelectorAll('[data-rg]').forEach(b => b.onclick = () => set({ from: range[b.dataset.rg][0], to: range[b.dataset.rg][1] }));
+  document.querySelectorAll('[data-item]').forEach(b => b.onclick = () => set({ q: b.dataset.item }));
+  bindRows();
+}
+
+// ───────── 💬 사장님 게시판 (가게콕핏2 사용자끼리) ─────────
+async function boardView() {
+  view('<h2>💬 사장님 게시판</h2><div class="muted">불러오는 중…</div>');
+  let posts = [];
+  try { posts = await DB.listPosts(); } catch (e) { return view(`<h2>💬 사장님 게시판</h2><div class="notice">게시판을 열지 못했어요 (${esc(e.code || e.message)}). Firestore 규칙에 게시판이 아직 없으면 사장님이 규칙을 한 번 게시해야 해요.</div>`); }
+  if (!location.hash.startsWith('#board')) return;
+  view(`<h2>💬 사장님 게시판</h2>
+    ${DB.boardShared() ? '<div class="muted small">가게콕핏2를 쓰는 사장님들끼리 보는 게시판이에요. 손님·직원 이름, 연락처, 사진 속 얼굴처럼 다른 사람 정보는 올리지 마세요.</div>' : '<div class="notice">체험 모드에서는 글이 이 기기에만 남아요. 구글 로그인하면 다른 사장님들과 같이 봐요.</div>'}
+    <div class="card"><label class="f" for="bd-title">새 글</label><input class="i" id="bd-title" maxlength="80" placeholder="제목">
+      <textarea class="i" id="bd-body" rows="4" maxlength="2000" placeholder="오늘 장사 이야기, 궁금한 점, 써 보니 좋았던 것" style="margin-top:6px"></textarea>
+      <div class="row" style="margin-top:6px"><input class="i grow" id="bd-name" maxlength="20" value="${esc(S.settings.boardName || '익명 사장님')}" aria-label="이름" style="min-width:0"><button class="btn sm" id="bd-post">올리기</button></div></div>
+    <div class="card list">${posts.map(p => `<div class="it post"><div class="c"><b>${esc(p.title)}</b><small>${esc(p.author)} · ${fmtTime(p.createdAt)}</small><div class="post-body">${esc(p.body)}</div></div>
+      ${p.mine ? `<button class="ib" data-delpost="${esc(p.id)}" aria-label="내 글 지우기">🗑</button>` : ''}</div>`).join('') || '<div class="muted">아직 글이 없어요. 첫 글을 올려 보세요.</div>'}</div>`);
+  $('#bd-post').onclick = async () => {
+    const title = $('#bd-title').value.trim(), body = $('#bd-body').value.trim(), author = $('#bd-name').value.trim() || '익명 사장님';
+    if (!title) return toast('제목을 넣어 주세요');
+    try { await DB.addPost({ id: uid(), author, title, body }); } catch (e) { return toast('올리지 못했어요: ' + (e.code || e.message)); }
+    if (author !== S.settings.boardName) { S.settings.boardName = author; saveSettings(); }
+    toast('올렸어요'); boardView();
+  };
+  document.querySelectorAll('[data-delpost]').forEach(b => b.onclick = async () => { if (!(await ask('내 글을 지울까요?'))) return; await DB.delPost(b.dataset.delpost); toast('지웠어요'); boardView(); });
+}
+
+// ───────── 🏪 3D 가게 입장 ─────────
+let stop3d = null;
+async function store3dView() {
+  const today = TODAY(), ym = L.ymOf(today), t = L.monthTotals(S.entries, ym, today), d = L.dayTotals(S.entries, today, today), profit = t.sales - t.expense;
+  view(`<h2>🏪 3D 가게</h2><div class="s3d" id="s3d"><div class="muted" style="padding:20px">3D 가게를 불러오는 중…</div></div>
+    <div class="muted small" style="margin-top:6px">한 손가락으로 끌면 둘러보고, 두 손가락으로 벌리면 가까이 가요. 간판에 이번 달 숫자가 떠요.</div>`);
+  try {
+    const { open3D } = await import('./store3d.js');
+    if (!location.hash.startsWith('#store3d')) return;
+    const el = $('#s3d'); el.innerHTML = '';
+    stop3d = await open3D(el, { title: S.settings.storeName || '가게콕핏2', lines: [`오늘 매출 ${won(d.sales)}`, `${Number(ym.slice(5))}월 매출 ${won(t.sales)}`, `${Number(ym.slice(5))}월 영업이익 ${won(profit)}`, `영업이익률 ${t.sales ? Math.round(profit / t.sales * 100) + '%' : '-'}`] });
+    if (!location.hash.startsWith('#store3d') && stop3d) { stop3d(); stop3d = null; }
+  } catch (e) { console.warn('3d', e); $('#s3d') && ($('#s3d').innerHTML = `<div class="notice">3D 가게를 불러오지 못했어요. 인터넷 연결을 확인해 주세요. (${esc(e.message)})</div>`); }
+}
+
 function download(name, text, type) { const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(new Blob([text], { type })), download: name }); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); }
 function dialog(title, html) { $('#dlgTitle').textContent = title; $('#dlgBody').innerHTML = html; if (!$('#dlg').open) $('#dlg').showModal(); }
 function closeDialog() { if ($('#dlg').open) $('#dlg').close(); }
@@ -822,6 +1023,7 @@ function checkNotify() {
 }
 
 $('#dlgClose').onclick = closeDialog;
+$('header.top img').onclick = () => { location.hash = '#gate'; };
 $('#fab').onclick = () => $('#fileReceipt').click();
 $('#fileReceipt').onchange = ev => { onReceipt(ev.target.files[0]); ev.target.value = ''; };
 boot();

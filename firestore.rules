@@ -6,6 +6,21 @@ service cloud.firestore {
       allow read, write: if request.auth != null && request.auth.uid == uid;
     }
 
+    // v2.3 사장님 게시판: 로그인한 가게콕핏2 사용자만 읽고, 자기 글만 쓰고 지운다(수정 없음)
+    match /board/{id} {
+      allow read: if request.auth != null;
+      allow create: if request.auth != null
+        && request.resource.data.keys().hasOnly(['id', 'uid', 'author', 'title', 'body', 'createdAt'])
+        && request.resource.data.id == id
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.author is string && request.resource.data.author.size() <= 20
+        && request.resource.data.title is string && request.resource.data.title.size() > 0 && request.resource.data.title.size() <= 80
+        && request.resource.data.body is string && request.resource.data.body.size() <= 2000
+        && request.resource.data.createdAt == request.time;
+      allow update: if false;
+      allow delete: if request.auth != null && resource.data.uid == request.auth.uid;
+    }
+
     // v2.2 에이전트 입력함: 사장님이 만들고(기한 최대 2일), 에이전트는 주소(코드)를 아는 동안 '넣기'만 한다
     match /inboxes/{code} {
       function mine() { return request.auth != null && resource.data.uid == request.auth.uid; }
