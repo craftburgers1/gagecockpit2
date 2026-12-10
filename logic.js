@@ -15,6 +15,8 @@ export const CONN_TYPES = {
 // 기본 예시(프리셋)일 뿐. 사용자는 아무 업체나 추가·삭제할 수 있다.
 export const PRESETS = [
   { name: '토스포스', type: 'pos', side: 'sales', salesType: 'hall' },
+  { name: 'OKPOS', type: 'pos', side: 'sales', salesType: 'hall' },
+  { name: '유니온포스', type: 'pos', side: 'sales', salesType: 'hall' },
   { name: '배달의민족', type: 'delivery', side: 'sales', salesType: 'delivery' },
   { name: '쿠팡이츠', type: 'delivery', side: 'sales', salesType: 'delivery' },
   { name: '요기요', type: 'delivery', side: 'sales', salesType: 'delivery' },

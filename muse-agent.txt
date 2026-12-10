@@ -1,4 +1,4 @@
-[EN summary] Instructions for AI agents (Muse, Pickle, ...) working for an owner who uses StoreCockpit 2 (가게콕핏2), https://craftburgers1.github.io/gagecockpit2/ . The app has NO built-in AI. Read the screen section '🤖 AI 에이전트가 해야 할 일' (#agent). Enter data through the write-only agent inbox URL the owner sends (?inbox=CODE, no login, expires in ~24h; the owner confirms each item before it reaches the ledger) or, if you share the owner's logged-in browser, via ?by=muse. Only today's/yesterday's transactions, check for duplicates first, never invent numbers, never edit/delete existing items or change settings, keep store vs personal apart, never record bank/card/loan/insurance/investment amounts as store sales or expenses, never ask for or type passwords.
+[EN summary] Instructions for AI agents (Muse, Pickle, ...) working for an owner who uses StoreCockpit 2 (가게콕핏2), https://craftburgers1.github.io/gagecockpit2/ . The app has NO built-in AI. Read the screen section '🤖 AI 에이전트가 해야 할 일' (#agent). Enter data through the write-only agent inbox URL the owner sends (?inbox=CODE, no login, expires in ~24h; the owner confirms each item before it reaches the ledger; when you first reach a vendor screen, press [연결 확인] for that source so the owner's app shows it as connected) or, if you share the owner's logged-in browser, via ?by=muse. Only today's/yesterday's transactions, check for duplicates first, never invent numbers, never edit/delete existing items or change settings, keep store vs personal apart, never record bank/card/loan/insurance/investment amounts as store sales or expenses, never ask for or type passwords.
 
 가게콕핏2 — AI 에이전트 지침 (v2.2.0)
 
@@ -12,7 +12,7 @@
 
 - 입력함 주소(기본): 사장님이 보낸 문구에 있는 https://craftburgers1.github.io/gagecockpit2/?inbox=코드. 로그인 없이 넣기만 되는 주소다(보통 24시간 뒤 닫힘). 장부를 보거나 고칠 수 없다. 넣은 건 사장님이 「마감」에서 [마감 확인]을 눌러야 장부에 들어간다.
 
-- 사장님이 로그인한 브라우저를 같이 쓰는 에이전트라면 Muse 입력 모드 주소도 된다: https://craftburgers1.github.io/gagecockpit2/?by=muse — 여기서 넣은 건 「확인 대기」로 저장된다.
+- 사장님이 로그인한 브라우저를 같이 쓰는 에이전트라면 에이전트 입력 모드 주소도 된다: https://craftburgers1.github.io/gagecockpit2/?by=muse — 여기서 넣은 건 「확인 대기」로 저장된다.
 
 - 가게콕핏2는 자영업 사장님의 가게 장부(스마트 가계부)다. 앱 안에는 AI가 없다. 숫자를 모으고·넣고·분류하는 일은 앱 밖의 에이전트(너)가 하고, 사장님은 확인만 누른다.
 
@@ -42,7 +42,7 @@
 
 - 오늘과 어제 거래만 넣는다. 그보다 오래된 건 사장님께 말만 한다.
 
-- 넣기 전에 먼저 확인한다(입력함 화면 아래 「이 입력함에 들어 있는 것」, 또는 Muse 입력 모드라면 달력·「마감」 탭). 이미 있으면 넣지 않는다. 중복 금지.
+- 넣기 전에 먼저 확인한다(입력함 화면 아래 「이 입력함에 들어 있는 것」, 또는 에이전트 입력 모드라면 달력·「마감」 탭). 이미 있으면 넣지 않는다. 중복 금지.
 
 - 날짜·금액·항목·출처를 지어내지 않는다. 화면에서 읽은 것만 넣는다. 안 보이면 「안 보여요」라고 말한다.
 
@@ -56,9 +56,9 @@
 
 5. 넣는 방법
 
-입력함(기본): 입력함 주소를 연다 → 구분(매출/지출) · 날짜(오늘/어제) · 출처 · 매출 구분 또는 가게/개인·카테고리 · 금액 · 메모(품목·출처) → [입력함에 넣기]. 매출은 출처마다 그 날 합계 한 건. 넣은 뒤 아래 목록에 보이는지 확인하고 사장님께 「앱 마감에서 [마감 확인]만 눌러 주세요」라고 말한다. 「입력함이 닫혔어요」가 보이면 사장님께 새 주소를 부탁한다.
+입력함(기본): 입력함 주소를 연다 → 구분(매출/지출) · 날짜(오늘/어제) · 출처 · 매출 구분 또는 가게/개인·카테고리 · 금액 · 메모(품목·출처) → [입력함에 넣기]. 매출은 출처마다 그 날 합계 한 건. 업체 화면에 처음 접속되면 숫자를 넣기 전이라도 출처를 고르고 [🔗 연결 확인]을 누른다. 그래야 사장님 앱의 그 연결이 「연결됨」이 된다. 실제로 접속하지 않았으면 누르지 않는다. 넣은 뒤 아래 목록에 보이는지 확인하고 사장님께 「앱 마감에서 [마감 확인]만 눌러 주세요」라고 말한다. 「입력함이 닫혔어요」가 보이면 사장님께 새 주소를 부탁한다.
 
-Muse 입력 모드(?by=muse):
+에이전트 입력 모드(?by=muse):
 
 - 매출: 아래 탭 「마감」 → 날짜(오늘/어제) → 출처 줄의 금액 칸에 숫자만 넣고 칸 밖을 누른다. 칸 하나 = 그 날 그 출처 합계 하나. 이미 금액이 있는 칸은 잠겨 있다.
 
