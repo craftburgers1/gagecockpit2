@@ -10,12 +10,15 @@ const TODAY = () => L.ymd(new Date());
 const YESTERDAY = () => L.ymd(new Date(Date.now() - 864e5));
 const md = d => `${Number(d.slice(5, 7))}/${Number(d.slice(8))}`;
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
-const BY = new URLSearchParams(location.search).get('by') === 'muse' ? 'muse' : 'owner';
+const QS = new URLSearchParams(location.search);
+const BY = QS.get('by') === 'muse' ? 'muse' : 'owner';
+const INBOX = /^[A-Z2-9]{12}$/.test(QS.get('inbox') || '') ? QS.get('inbox') : null; // 에이전트 전용 입력함(넣기만)
+const AGENTS = { muse: { name: 'Muse', url: 'https://muse.ai' }, pickle: { name: 'Pickle', url: 'https://play.google.com/store/apps/details?id=com.pickle.client' } };
 const ORIGIN = location.origin + location.pathname.replace(/[^/]*$/, '');
 
 const DEFAULT_SETTINGS = () => ({ storeName: '', connections: [], fixed: [], customCats: [], pays: ['카드', '현금', '계좌이체'],
-  notifyTime: '22:00', closed: {}, onboard: { startedAt: Date.now(), museCopied: false, doneAt: null } });
-let S = { entries: [], settings: DEFAULT_SETTINGS() };
+  notifyTime: '22:00', closed: {}, agent: 'muse', autoAccept: false, inbox: null, onboard: { startedAt: Date.now(), museCopied: false, doneAt: null } });
+let S = { entries: [], settings: DEFAULT_SETTINGS(), inbox: [] };
 let listMonth = null, listFilter = 'all', closeDate = null, listMode = 'list';
 
 function toast(msg) { document.querySelectorAll('.toast').forEach(x => x.remove()); const t = document.createElement('div'); t.className = 'toast'; t.textContent = msg; document.body.appendChild(t); setTimeout(() => t.remove(), 2200); }
@@ -30,6 +33,7 @@ async function saveSettings() { await DB.saveSettings(S.settings); }
 // ───────── 시작 ─────────
 async function boot() {
   $('#loginVer').textContent = 'v' + L.VERSION;
+  if (INBOX) return inboxPage();
   if (BY === 'muse') { $('#museBanner').classList.remove('hidden'); document.body.classList.add('muse'); }
   const showDoc = id => ev => { ev.preventDefault(); const d = $('#loginDoc'); d.innerHTML = $(id).innerHTML; d.style.display = 'block'; d.scrollIntoView({ behavior: 'smooth' }); };
   $('#loginHelp').onclick = showDoc('#beginner-help'); $('#loginAgent').onclick = showDoc('#ai-agent-instructions');
@@ -51,8 +55,10 @@ async function start() {
   S.entries = d.entries; S.settings = Object.assign(DEFAULT_SETTINGS(), d.settings || {});
   if (!d.settings) await saveSettings();
   await ensureFixed();
+  await refreshInbox();
   $('#hdrMode').textContent = DB.modeLabel();
-  if (!started) { started = true; addEventListener('hashchange', route); setInterval(checkNotify, 60000); }
+  if (!started) { started = true; addEventListener('hashchange', route); setInterval(checkNotify, 60000);
+    addEventListener('visibilitychange', async () => { if (document.visibilityState === 'visible' && !$('#dlg').open) { const n = S.inbox.length; await refreshInbox(); if (S.inbox.length !== n) route(); } }); }
   route();
 }
 // 이번 달 고정비를 템플릿에서 한 번만 만든다(정해진 id라 중복 없음)
@@ -87,6 +93,7 @@ function cockpit() {
 
   const alerts = [];
   const pend = S.entries.filter(e => e.status === 'pending');
+  if (S.inbox.length) alerts.push(['📥', `에이전트 입력함에 ${S.inbox.length}건 — 마감에서 확인`, '#close']);
   if (pend.length) alerts.push(['📝', `Muse 입력 확인 대기 ${pend.length}건`, '#list?pending']);
   const rc = S.entries.filter(e => e.status === 'receipt').length;
   if (rc) alerts.push(['📷', `분류 기다리는 영수증 ${rc}장 — 에이전트가 채우면 확인`, '#receipts']);
@@ -106,7 +113,7 @@ function cockpit() {
   const onboarding = ob.doneAt ? '' : `<h2>첫 연결 10분</h2><div class="card">
     <ol class="steps">
       <li class="${step1 ? 'done' : ''}">${step1 ? '✓' : ''} 연결 추가 — 쓰는 포스·배달앱·구매처를 고르기 <a href="#hub">열기</a></li>
-      <li class="${step2 ? 'done' : ''}">${step2 ? '✓' : ''} 🤖 에이전트에게 맡기기 — 한 번 복사해서 Muse·Pickle에 붙여넣기</li>
+      <li class="${step2 ? 'done' : ''}">${step2 ? '✓' : ''} 🤖 에이전트에게 맡기기 — 공유하기(또는 복사)로 Muse·Pickle에 한 번 보내기</li>
       <li class="${step3 ? 'done' : ''}">${step3 ? '✓' : ''} 오늘 숫자 확인 — 마감 화면에서 [맞아요]</li>
     </ol><div class="muted small">시작한 지 ${Math.max(0, Math.round((Date.now() - ob.startedAt) / 60000))}분</div></div>`;
 
@@ -121,7 +128,7 @@ function cockpit() {
 
     ${calendarHtml()}
 
-    <button class="btn agent-btn" id="btnAgent">🤖 에이전트에게 맡기기 <small>앱 주소 + 할 일 한 번에 복사 → Muse·Pickle에 붙여넣기</small></button>
+    <button class="btn agent-btn" id="btnAgent">🤖 에이전트에게 맡기기 <small>앱 주소 + 입력함 + 할 일을 Muse·Pickle에 공유하거나 복사</small></button>
 
     <h2>채널 상태</h2>
     <div class="chips">${chips}</div>
@@ -144,7 +151,7 @@ function cockpit() {
       : `<b>과거 데이터 부족</b><div class="muted">지난 2개월 기록이 쌓이면 월말 예측을 보여 드려요. 지금 기록된 날: ${recordedDays}일</div>`}</div>
   `);
   bindCalendar();
-  $('#btnAgent').onclick = () => copyAgent();
+  $('#btnAgent').onclick = () => handoff();
 }
 
 // ───────── 달력: 칸마다 그날 매출·지출(실제 확정분), 색 = 순이익. 날짜 누르면 상세 ─────────
@@ -156,7 +163,7 @@ function calendarHtml() {
   const cells = L.monthGrid(calYm).map(d => {
     if (!d) return '<div class="cal-d empty"></div>';
     const t = L.dayTotals(S.entries, d, today);
-    const pend = S.entries.some(e => e.date === d && (e.status === 'pending' || e.status === 'receipt'));
+    const pend = S.entries.some(e => e.date === d && (e.status === 'pending' || e.status === 'receipt')) || S.inbox.some(it => it.date === d);
     const plan = d > today && S.entries.some(e => e.date === d && e.fixedTpl);
     const cls = [d === today && 'today', d > today && 'future', t.sales || t.expense ? (t.net >= 0 ? 'pos' : 'neg') : ''].filter(Boolean).join(' ');
     return `<button class="cal-d ${cls}" data-day="${d}" aria-label="${Number(d.slice(8))}일 매출 ${won(t.sales)} 지출 ${won(t.expense)} 순이익 ${won(t.net)}">
@@ -191,42 +198,90 @@ function dayDetail(d) {
 }
 
 // ───────── 🤖 에이전트 안내 · 원탭 맡기기 ─────────
-function agentText(c) {
-  return `가게콕핏2 장부 입력을 맡길게요.
-1) 이 앱 주소에 접속해 주세요: ${ORIGIN}
-2) 화면 맨 위 「🤖 AI 에이전트가 해야 할 일」(주소: ${ORIGIN}#agent)을 끝까지 읽고 그대로 따라 해 주세요. 앱에는 AI가 없고, 당신(에이전트)이 숫자를 모아 넣고 제가 확인만 해요.
-3) 입력은 Muse 입력 모드 주소에서 해 주세요: ${ORIGIN}?by=muse
-${c ? `이번엔 「${c.name}」(${L.CONN_TYPES[c.type].label})부터 부탁해요.
-` : ''}규칙: 오늘·어제 거래만 / 넣기 전에 내역부터 확인해서 중복 금지 / 날짜·금액·항목·출처를 지어내지 않기 / 기존 항목 수정·삭제와 설정 변경 금지 / 가게와 개인 구분 / 은행·카드·대출·보험·투자 금액은 가게 매출·지출로 넣지 않기.
-업체 사이트 로그인은 제가 직접 할게요. 비밀번호는 묻지 마세요.`;
+const TODO = {
+  pos: c => `「${c.name}」(포스) 관리자 화면에서 오늘 매출 합계를 읽어 입력함에 넣기 (홀·포장이 나뉘면 따로)`,
+  delivery: c => `「${c.name}」(배달앱) 사장님 화면에서 오늘 주문 금액 합계를 읽어 입력함에 넣기`,
+  shop: c => c.side === 'sales' ? `「${c.name}」(쇼핑몰 판매) 오늘 판매 금액을 읽어 입력함에 넣기` : `「${c.name}」(쇼핑몰) 주문·구매 내역에서 오늘·어제 산 물건을 품목별로 입력함에 넣기 (식자재·포장·소모품·비품 등으로 분류)`,
+  supply: c => `「${c.name}」(공급처) 주문내역·거래명세서에서 오늘·어제 구매를 입력함에 넣기`,
+  receipt: () => '영수증함 사진을 보고 금액·카테고리·가게/개인을 채우기 (사진은 사장님 앱 화면에서만 보여요)',
+};
+const fmtTime = ms => new Date(ms).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+// 입력함: 6시간 넘게 남았으면 재사용, 아니면 새로 (기한 24시간)
+async function ensureInbox() {
+  const ib = S.settings.inbox;
+  if (ib && ib.expiresAt - Date.now() > 6 * 3600e3) return ib;
+  const conns = S.settings.connections.map(c => ({ id: c.id, name: c.name, type: c.type, side: c.side, salesType: c.salesType || '', category: c.category || '' }));
+  S.settings.inbox = await DB.createInbox(conns, 24); await saveSettings();
+  return S.settings.inbox;
 }
-async function copyAgent(c) {
-  const t = agentText(c);
-  try { await navigator.clipboard.writeText(t); toast('복사했어요. Muse(또는 Pickle)에 붙여넣기만 하세요'); }
-  catch { dialog('에이전트에게 보낼 문구', `<div class="muted">자동 복사가 안 돼요. 아래 문구를 길게 눌러 전체 선택 후 복사해 주세요.</div><textarea class="i" rows="12" readonly>${esc(t)}</textarea>`); }
-  if (!S.settings.onboard.museCopied) { S.settings.onboard.museCopied = true; await saveSettings(); }
+function agentText(c, ib) {
+  const todo = c ? TODO[c.type](c) : `연결된 곳(${S.settings.connections.map(x => x.name).join(', ') || '아직 없음'})의 오늘 매출과 지출을 모아 입력함에 넣기`;
+  return `가게콕핏2 장부 입력을 부탁해요. 이 글에는 비밀번호가 없고, 비밀번호를 묻지도 않아요.
+
+할 일: ${todo}
+
+1) 먼저 「AI 에이전트가 해야 할 일」을 끝까지 읽고 그대로 따라 주세요: ${ORIGIN}#agent
+2) 숫자는 에이전트 입력함에 넣어 주세요 (로그인 없이 '넣기'만 되는 주소, ${ib ? fmtTime(ib.expiresAt) + '까지' : '24시간'}):
+${ib ? `${ORIGIN}?inbox=${ib.code}` : '(입력함 주소를 만들지 못했어요. 앱에서 다시 눌러 주세요)'}
+   넣은 건 제가 앱 「마감」에서 확인해야 장부에 들어가요.
+3) 앱 주소(참고): ${ORIGIN}
+
+규칙: 오늘·어제 거래만 / 넣기 전에 입력함에 이미 있는지 확인해서 중복 금지 / 날짜·금액·항목·출처를 지어내지 않기 / 장부 수정·삭제와 설정 변경 금지 / 가게와 개인 구분 / 은행·카드·대출·보험·투자 금액은 가게 매출·지출로 넣지 않기.
+업체 사이트 로그인은 제가 직접 할게요. 로그인 화면이 나오면 멈추고 알려 주세요. 비밀번호·인증번호는 묻지도 받지도 마세요.`;
+}
+async function markHanded() { if (!S.settings.onboard.museCopied) { S.settings.onboard.museCopied = true; await saveSettings(); } }
+async function copyText(t) {
+  try { await navigator.clipboard.writeText(t); toast('복사했어요. 에이전트 채팅에 붙여넣으세요'); return true; }
+  catch { const ta = $('#h-text'); if (ta) { ta.focus(); ta.select(); } toast('자동 복사가 안 돼요. 문구를 길게 눌러 복사해 주세요'); return false; }
+}
+// 넘겨주기 창: 공유하기(시스템 공유 목록) 또는 복사하기. 앱이 에이전트 채팅을 직접 열거나 미리 채우지는 못한다.
+async function handoff(c) {
+  if (BY === 'muse') return toast('에이전트 입력 모드에서는 쓸 수 없어요');
+  let ib = null;
+  try { ib = await ensureInbox(); } catch (e) { console.warn('inbox', e); toast('입력함을 만들지 못했어요: ' + (e.code || e.message)); }
+  const t = agentText(c, ib), ag = S.settings.agent in AGENTS ? S.settings.agent : 'muse';
+  dialog(`에이전트에게 맡기기${c ? ' · ' + c.name : ''}`, `
+    <label class="f">어느 에이전트에게?</label>
+    <div class="seg" id="h-ag">${Object.entries(AGENTS).map(([k, a]) => `<button aria-pressed="${k === ag}" data-ag="${k}">${a.name}</button>`).join('')}</div>
+    <div class="muted small" style="margin-top:6px">[📤 공유하기]를 누르고 공유 목록에서 <b id="h-agname">${AGENTS[ag].name}</b>을(를) 고르세요. 목록에 안 보이면 [📋 복사하기] 후 에이전트 채팅에 붙여넣으세요.
+      ${ag === 'muse' ? 'Muse는 아직 한국에 정식 출시 전이라 안 될 수 있어요.' : ''}</div>
+    ${c && GUIDES[c.type] ? `<ol class="steps small">${GUIDES[c.type].map(s => `<li>${esc(s)}</li>`).join('')}</ol>` : ''}
+    ${c?.url ? `<a class="btn line sm" style="display:block;text-align:center;text-decoration:none" href="${esc(c.url)}" target="_blank" rel="noopener">${esc(c.name)} 사이트 열기 (로그인은 사장님이 직접)</a>` : ''}
+    <label class="f" for="h-text">보낼 문구 (비밀번호 없음)</label><textarea class="i" id="h-text" rows="10" readonly>${esc(t)}</textarea>
+    ${ib?.local ? '<div class="muted small">체험 모드에서는 입력함이 이 기기에서만 열려요. 다른 기기의 에이전트가 쓰려면 구글 로그인이 필요해요.</div>' : ''}
+    <div class="btns"><button class="btn" id="h-share">📤 공유하기</button><button class="btn sub" id="h-copy">📋 복사하기</button></div>`);
+  document.querySelectorAll('[data-ag]').forEach(b => b.onclick = async () => { S.settings.agent = b.dataset.ag; await saveSettings(); handoff(c); });
+  $('#h-copy').onclick = async () => { await copyText(t); markHanded(); };
+  $('#h-share').onclick = async () => {
+    if (navigator.share) {
+      try { await navigator.share({ title: '가게콕핏2 장부 입력 부탁', text: t }); toast('공유했어요'); markHanded(); return; }
+      catch (e) { if (e.name === 'AbortError') return; }
+    }
+    if (await copyText(t)) toast('이 기기는 공유하기가 안 돼서 복사했어요. 에이전트 채팅에 붙여넣으세요');
+    markHanded();
+  };
 }
 function agentView() {
   view(`<div class="doc">${$('#ai-agent-instructions').innerHTML}</div>
-    <button class="btn agent-btn" id="btnAgent2">🤖 에이전트에게 맡기기 <small>이 안내와 앱 주소를 한 번에 복사</small></button>
+    <button class="btn agent-btn" id="btnAgent2">🤖 에이전트에게 맡기기 <small>앱 주소 + 입력함 + 할 일을 공유하거나 복사</small></button>
     <div class="muted small" style="margin-top:8px">같은 내용 텍스트 파일: <a href="muse-agent.txt" target="_blank">muse-agent.txt</a></div>`);
-  $('#btnAgent2').onclick = () => copyAgent();
+  $('#btnAgent2').onclick = () => handoff();
 }
 function helpView() {
   view(`<div class="doc">${$('#beginner-help').innerHTML}</div>
     <div class="btns"><button class="btn" id="h-agent">🤖 에이전트에게 맡기기</button><button class="btn sub" id="h-tour">짧은 투어 다시 보기</button></div>
     <a class="btn line" style="display:block;text-align:center;text-decoration:none;margin-top:8px" href="#agent">AI 에이전트가 해야 할 일 보기</a>`);
-  $('#h-agent').onclick = () => copyAgent();
+  $('#h-agent').onclick = () => handoff();
   $('#h-tour').onclick = () => { localStorage.removeItem('gc2_tour'); location.hash = '#cockpit'; };
 }
 
 // ───────── 첫 사용 투어 (한 번, 설정 → 처음 사용하세요?에서 다시) ─────────
 const TOUR = [
-  ['.today', '오늘 매출·지출·순이익이에요. 사장님이 확인한 실제 금액만 보여요.'],
+  ['.quick', '이 앱 안에는 AI가 없어요. 에이전트(Muse·Pickle)는 앱 밖에서 일하고, 로그인은 사장님이 직접 해요. 비밀번호는 누구에게도 적지 않아요.'],
   ['.cal', '달력이에요. 칸마다 그날 매출(초록)·지출(주황)이 보이고, 날짜를 누르면 그날 내역이 열려요.'],
-  ['#btnAgent', '이 버튼 하나면 돼요. 복사해서 Muse나 Pickle 에이전트에 붙여넣으면 에이전트가 앱을 배우고 숫자를 넣어 줘요.'],
-  ['nav.tabs a[href="#close"]', '하루 한 번 「마감」에서 에이전트가 채운 숫자를 보고 [마감 확인]만 누르세요.'],
-  ['#fab', '영수증은 📷로 찍기만 하세요. 에이전트가 분류하면 [맞아요] 한 번이에요.'],
+  ['#btnAgent', '이 버튼을 누르고 [📤 공유하기]로 에이전트를 고르거나, [📋 복사하기] 후 붙여넣으면 끝이에요.'],
+  ['nav.tabs a[href="#close"]', '에이전트가 입력함에 넣은 숫자는 「마감」에서 [마감 확인]을 눌러야 장부에 들어가요.'],
+  ['#fab', '영수증은 📷로 찍기만 하세요. 분류된 걸 보고 [맞아요] 한 번이에요.'],
 ];
 function maybeTour() {
   if (BY === 'muse' || localStorage.getItem('gc2_tour')) return;
@@ -266,7 +321,12 @@ function closeView() {
   const byType = L.salesByType(daySales);
   const exp = ofDay.filter(e => e.kind === 'expense');
   const pend = ofDay.filter(e => e.status === 'pending');
+  const ibs = [...S.inbox].sort((a, b) => a.date.localeCompare(b.date));
   view(`
+    ${BY !== 'muse' ? `<h2>📥 에이전트 입력함 <span class="muted">${ibs.length}건</span> <button class="ib" id="ibRefresh" aria-label="새로고침">↻</button></h2>
+    <div class="card list">${ibs.map(inboxRow).join('') || '<div class="muted small">에이전트가 넣은 항목이 없어요. 홈의 [🤖 에이전트에게 맡기기]로 일을 맡겨요.</div>'}
+      ${ibs.length > 1 ? `<button class="btn sub sm" style="margin-top:8px" id="ibAll">모두 마감 확인 (${ibs.length}건 ${won(L.sum(ibs))})</button>` : ''}</div>
+    <div class="muted small">[마감 확인] = 장부에 넣기 · [거절] = 버리기${S.settings.autoAccept ? ' · 자동 수락이 켜져 있어요' : ''}</div>` : ''}
     <h2>하루 1번 마감 확인</h2>
     <div class="row"><input type="date" class="i" id="closeDate" value="${d}" max="${today}"><span class="tag ${S.settings.closed[d] ? '' : 'wait'}">${S.settings.closed[d] ? '마감 완료' : '마감 전'}</span></div>
     <div class="card list">${rows || '<div class="muted">매출 연결이 없어요. <a href="#hub">연결 추가</a>에서 포스·배달앱을 골라 주세요.</div>'}
@@ -283,6 +343,9 @@ function closeView() {
     <button class="btn line" style="margin-top:8px" id="btnAddDay">＋ 이 날 매출·지출 직접 추가</button>
   `);
   $('#closeDate').onchange = e => { location.hash = '#close?' + e.target.value; };
+  bindInbox(closeView);
+  $('#ibRefresh') && ($('#ibRefresh').onclick = async () => { await refreshInbox(); closeView(); toast('입력함을 다시 읽었어요'); });
+  $('#ibAll') && ($('#ibAll').onclick = async () => { for (const it of ibs) await acceptInbox(it); toast(`${ibs.length}건 장부에 넣었어요`); closeView(); });
   document.querySelectorAll('[data-conn]').forEach(inp => inp.onchange = async () => {
     const amount = Number(inp.value.replace(/[^\d]/g, '')) || 0, c = conn(inp.dataset.conn);
     const es = S.entries.filter(e => e.date === d && e.kind === 'sales' && e.conn === c.id);
@@ -307,18 +370,19 @@ function closeView() {
 function itemRow(e) {
   const c = e.kind === 'sales' ? (L.SALES_TYPES[e.salesType] || '홀') + ' 매출' : e.category || '분류 전';
   const tags = (e.status === 'pending' ? '<span class="tag wait">확인 대기</span>' : '') + (e.status === 'receipt' ? '<span class="tag wait">분류 전</span>' : '')
-    + (e.scope === 'personal' ? '<span class="tag p">개인</span>' : '') + (e.by === 'muse' ? '<span class="tag">Muse</span>' : '') + (e.fixedTpl ? '<span class="tag">고정비</span>' : '') + (e.date > TODAY() ? '<span class="tag">예정</span>' : '')
+    + (e.scope === 'personal' ? '<span class="tag p">개인</span>' : '') + (e.by === 'muse' ? '<span class="tag">Muse</span>' : e.by === 'agent' ? '<span class="tag">에이전트</span>' : '') + (e.fixedTpl ? '<span class="tag">고정비</span>' : '') + (e.date > TODAY() ? '<span class="tag">예정</span>' : '')
     + (L.misclassified(e) ? `<span class="tag wait">분류 확인: ${L.suggestCat(e.memo)}?</span>` : '');
   const item = (e.memo || '').trim().split(/\s+/)[0];
   const cheap = e.kind === 'expense' && L.LOWEST_PRICE_CATS.includes(e.category) && item
     ? `<a class="ib" href="https://www.coupang.com/np/search?q=${encodeURIComponent(item)}" target="_blank" rel="noopener" title="쿠팡 최저가 검색">🛒</a>` : '';
   return `<div class="it"><div class="d">${md(e.date)}</div><div class="c"><b>${esc(c)}</b>${tags}<small>${esc([connName(e.conn), e.memo, e.pay].filter(Boolean).join(' · '))}</small></div>
     <div class="a ${e.kind === 'sales' ? 'plus' : ''}">${e.kind === 'sales' ? '+' : '−'}${won(e.amount)}</div>${cheap}
-    ${e.status === 'pending' && BY !== 'muse' ? `<button class="ib" data-ok="${e.id}">맞아요</button>` : ''}${BY !== 'muse' || e.status === 'receipt' ? `<button class="ib" data-edit="${e.id}" aria-label="${e.status === 'receipt' ? '채우기' : '수정'}">✏️</button>` : ''}</div>`;
+    ${e.status === 'pending' && BY !== 'muse' ? `<button class="ib" data-ok="${e.id}">맞아요</button><button class="ib" data-no="${e.id}">거절</button>` : ''}${BY !== 'muse' || e.status === 'receipt' ? `<button class="ib" data-edit="${e.id}" aria-label="${e.status === 'receipt' ? '채우기' : '수정'}">✏️</button>` : ''}</div>`;
 }
 function bindRows() {
   document.querySelectorAll('[data-edit]').forEach(b => b.onclick = () => openEntry(S.entries.find(e => e.id === b.dataset.edit)));
   document.querySelectorAll('[data-ok]').forEach(b => b.onclick = async () => { const e = S.entries.find(x => x.id === b.dataset.ok); await save({ ...e, status: 'confirmed' }); toast('확정했어요'); route(); });
+  document.querySelectorAll('[data-no]').forEach(b => b.onclick = async () => { if (!(await ask('에이전트가 넣은 이 항목을 거절할까요? 장부에서 빠져요.', '거절'))) return; await remove(b.dataset.no); toast('거절했어요'); route(); });
 }
 function listView() {
   const q = location.hash.split('?')[1];
@@ -427,7 +491,7 @@ function receipts() {
     <div class="card list">${rs.map(e => `<div class="it"><div class="d">${md(e.date)}</div><div class="c"><b>${e.status === 'receipt' ? '분류 전' : esc(e.category)}</b>
       <small>${e.status === 'receipt' ? 'Muse가 채우길 기다리는 중' : `${esc(e.memo)} · ${e.scope === 'personal' ? '개인' : '가게'} · Muse 입력`}</small></div>
       <div class="a">${e.amount ? won(e.amount) : ''}</div><button class="ib" data-edit="${e.id}">${e.status === 'pending' && BY !== 'muse' ? '확인' : '열기'}</button></div>`).join('') || '<div class="muted">기다리는 영수증이 없어요.</div>'}</div>`);
-  $('#btnMuseR').onclick = () => copyAgent({ name: '오프라인 영수증', type: 'receipt' });
+  $('#btnMuseR').onclick = () => handoff({ name: '오프라인 영수증', type: 'receipt' });
   bindRows();
 }
 
@@ -453,7 +517,7 @@ function hub() {
     <div class="muted small" style="margin-top:10px">Muse 지침 전문: <a href="muse-agent.txt" target="_blank">muse-agent.txt</a></div>`);
   document.querySelectorAll('[data-preset]').forEach(b => b.onclick = async () => { const p = L.PRESETS.find(x => x.name === b.dataset.preset); S.settings.connections.push({ id: uid(), ...p }); await saveSettings(); hub(); });
   document.querySelectorAll('[data-del]').forEach(b => b.onclick = async () => { const c = conn(b.dataset.del); if (!(await ask(`「${c.name}」 연결을 지울까요? (이미 넣은 내역은 남아요)`))) return; S.settings.connections = cs.filter(x => x.id !== c.id); await saveSettings(); hub(); });
-  document.querySelectorAll('[data-muse]').forEach(b => b.onclick = () => museGuide(conn(b.dataset.muse)));
+  document.querySelectorAll('[data-muse]').forEach(b => b.onclick = () => handoff(conn(b.dataset.muse)));
   $('#btnAddConn').onclick = addConn;
 }
 function addConn() {
@@ -480,16 +544,6 @@ function addConn() {
   };
   render();
 }
-function museGuide(c) {
-  dialog(`에이전트에게 맡기기 · ${c.name}`, `
-    <div class="muted">앱 안에서 AI가 입력하지 않아요. Muse 에이전트가 사장님 화면을 함께 보며 숫자를 읽고, 가게콕핏2에 넣어요. 넣은 건 사장님이 확인해야 확정돼요.</div>
-    <ol class="steps">${GUIDES[c.type].map(s => `<li>${esc(s)}</li>`).join('')}</ol>
-    ${c.url ? `<a class="btn line" style="display:block;text-align:center;text-decoration:none" href="${esc(c.url)}" target="_blank" rel="noopener">${esc(c.name)} 사이트 열기</a>` : ''}
-    <label class="f">Muse·Pickle에 보낼 문구</label><textarea class="i" rows="9" readonly>${esc(agentText(c))}</textarea>
-    <button class="btn" style="margin-top:10px" id="m-copy">문구 복사</button>`);
-  $('#m-copy').onclick = () => copyAgent(c);
-}
-
 // ───────── 분석 (광고 없음) ─────────
 function analysis() {
   const today = TODAY(), ym = L.ymOf(today), prev = L.addMonths(ym, -1);
@@ -545,8 +599,11 @@ function settings() {
       <label class="f" for="s-import">백업 파일 가져오기 (같은 건은 덮어씀)</label><input type="file" id="s-import" accept="application/json"></div>
 
     <h3>에이전트</h3>
-    <div class="card small">가게콕핏2 앱 안에는 AI가 없어요. 수집·입력·분류는 Muse(또는 Pickle) 에이전트가 하고, 사장님은 확인만 해요.<br>
-      <a href="#agent">🤖 AI 에이전트가 해야 할 일</a> · Muse 입력 주소: <code>${esc(ORIGIN)}?by=muse</code></div>
+    <div class="card small">가게콕핏2 앱 안에는 AI가 없어요. 수집·입력·분류는 Muse(또는 Pickle) 에이전트가 앱 밖에서 하고, 사장님은 확인만 해요.
+      <label class="f">쓰는 에이전트</label><div class="seg" id="s-ag">${Object.entries(AGENTS).map(([k, a]) => `<button aria-pressed="${k === s.agent}" data-sag="${k}">${a.name}</button>`).join('')}</div>
+      <label class="row" style="margin-top:10px;gap:8px"><input type="checkbox" id="s-auto" ${s.autoAccept ? 'checked' : ''}><span class="grow"><b>에이전트 항목 자동 수락</b> (확인 없이 바로 장부에 넣기) · 기본 꺼짐</span></label>
+      <div style="margin-top:10px">입력함: ${s.inbox && s.inbox.expiresAt > Date.now() ? `<code>${esc(ORIGIN)}?inbox=${esc(s.inbox.code)}</code> · ${fmtTime(s.inbox.expiresAt)}까지 <button class="btn line sm" id="s-ib-close">입력함 닫기</button>` : '없음 (맡기기를 누르면 24시간짜리가 생겨요)'}</div>
+      <div style="margin-top:6px"><a href="#agent">🤖 AI 에이전트가 해야 할 일</a> · 사장님 브라우저를 같이 쓰는 에이전트용 입력 주소: <code>${esc(ORIGIN)}?by=muse</code></div></div>
 
     <div class="notice">가게콕핏2의 간소화 장부·복식 장부는 가게 운영 참고용이에요. 세무 신고용이 아니에요.</div>
     <div class="card small"><div class="row"><div class="grow">버전</div><b>v${L.VERSION}</b></div><div class="row"><div class="grow">저장</div><span>${DB.modeLabel()}</span></div>
@@ -571,6 +628,9 @@ function settings() {
       S.settings = Object.assign(DEFAULT_SETTINGS(), d.settings); await saveSettings(); toast('가져왔어요'); route();
     } catch (err) { toast('가져오기 실패: ' + err.message); }
   };
+  document.querySelectorAll('[data-sag]').forEach(b => b.onclick = () => { s.agent = b.dataset.sag; ss(); });
+  $('#s-auto').onchange = async e => { s.autoAccept = e.target.checked; if (s.autoAccept) await refreshInbox(); ss(s.autoAccept ? '자동 수락을 켰어요. 에이전트 항목이 바로 장부에 들어가요' : '자동 수락을 껐어요'); };
+  $('#s-ib-close') && ($('#s-ib-close').onclick = async () => { try { await DB.closeInbox(s.inbox.code); } catch (e) { console.warn(e); } s.inbox = null; ss('입력함을 닫았어요. 그 주소로는 더 못 넣어요'); });
   $('#s-out').onclick = async () => { await DB.signOutAll(); location.hash = ''; location.reload(); };
 }
 function editFixed(f) {
@@ -597,6 +657,89 @@ function editFixed(f) {
     const cur = S.entries.find(e => e.id === L.fixedId(f.id, ym)); if (cur && cur.date > today) await remove(cur.id);
     closeDialog(); settings();
   });
+}
+
+// ───────── 📥 에이전트 입력함: 사장님 쪽 ─────────
+async function refreshInbox() {
+  if (BY === 'muse') return;
+  try { S.inbox = await DB.myInboxItems(); } catch (e) { console.warn('inbox', e); return; }
+  if (S.settings.autoAccept && S.inbox.length) { const n = S.inbox.length; for (const it of [...S.inbox]) await acceptInbox(it); toast(`에이전트 항목 ${n}건을 자동으로 장부에 넣었어요`); }
+}
+function inboxEntry(it) {
+  const sales = it.kind === 'sales', c = conn(it.conn);
+  return { id: 'ib_' + it.id, date: it.date, kind: it.kind, scope: sales ? 'store' : it.scope, amount: it.amount,
+    category: sales ? L.SALES_TYPES[it.salesType || c?.salesType || 'hall'] : (it.category || '기타'), ...(sales ? { salesType: it.salesType || c?.salesType || 'hall' } : {}),
+    conn: c ? c.id : null, memo: [it.memo, !c && it.source ? `출처 ${it.source}` : ''].filter(Boolean).join(' · '), pay: '', by: 'agent', status: 'confirmed' };
+}
+async function acceptInbox(it) {
+  if (!S.entries.some(e => e.id === 'ib_' + it.id)) await save(inboxEntry(it)); // 같은 항목 두 번 들어가지 않게
+  await DB.delInboxItem(it.inbox, it.id);
+  S.inbox = S.inbox.filter(x => x.id !== it.id);
+}
+function inboxRow(it) {
+  const e = inboxEntry(it);
+  return `<div class="it"><div class="d">${md(it.date)}</div><div class="c"><b>${esc(it.kind === 'sales' ? e.category + ' 매출' : e.category)}</b>${it.scope === 'personal' ? '<span class="tag p">개인</span>' : ''}<span class="tag">에이전트</span>
+    <small>${esc([it.source, it.memo].filter(Boolean).join(' · '))}</small></div><div class="a ${it.kind === 'sales' ? 'plus' : ''}">${it.kind === 'sales' ? '+' : '−'}${won(it.amount)}</div>
+    <button class="ib" data-iba="${esc(it.id)}">마감 확인</button><button class="ib" data-ibr="${esc(it.id)}">거절</button></div>`;
+}
+function bindInbox(after) {
+  const find = id => S.inbox.find(x => x.id === id);
+  document.querySelectorAll('[data-iba]').forEach(b => b.onclick = async () => { await acceptInbox(find(b.dataset.iba)); toast('장부에 넣었어요'); after(); });
+  document.querySelectorAll('[data-ibr]').forEach(b => b.onclick = async () => { const it = find(b.dataset.ibr); if (!(await ask('이 항목을 거절할까요? 장부에 들어가지 않고 지워져요.', '거절'))) return;
+    await DB.delInboxItem(it.inbox, it.id); S.inbox = S.inbox.filter(x => x.id !== it.id); toast('거절했어요'); after(); });
+}
+
+// ───────── 📥 에이전트 입력함: 에이전트 쪽 (?inbox=코드, 로그인 없음, 넣기만) ─────────
+async function inboxPage() {
+  document.body.classList.add('muse');
+  $('#login').classList.add('hidden'); $('#app').classList.remove('hidden');
+  ['#fab', 'nav.tabs'].forEach(x => $(x).classList.add('hidden'));
+  $('#hdrDate').textContent = new Date().toLocaleDateString('ko-KR', { month: 'long', day: 'numeric', weekday: 'short' });
+  $('#hdrMode').textContent = '에이전트 입력함'; $('#storeName').textContent = '넣기만 할 수 있어요';
+  $('#museBanner').textContent = '에이전트 입력함 · 여기 넣은 건 사장님이 「마감 확인」을 눌러야 장부에 들어가요'; $('#museBanner').classList.remove('hidden');
+  let box = null;
+  try { box = await DB.agentInbox(INBOX); } catch (e) { console.warn('inbox', e); }
+  if (!box || box.meta.closed || box.meta.expiresAt < Date.now())
+    return view(`<h2>입력함이 닫혔어요</h2><div class="notice">이 입력함 주소는 기한이 지났거나 사장님이 닫았어요. 사장님께 앱에서 [🤖 에이전트에게 맡기기]를 다시 눌러 새 주소를 달라고 해 주세요.</div>`);
+  const conns = box.meta.conns || [], C = L.allCats([]);
+  const f = { kind: 'sales', date: TODAY(), scope: 'store', conn: '', salesType: 'hall', category: '', amount: '', memo: '' };
+  const render = () => {
+    const side = conns.filter(c => c.side === f.kind);
+    const items = [...box.items].sort((a, b) => (b.date + b.id).localeCompare(a.date + a.id));
+    view(`<h2>📥 에이전트 입력함</h2>
+      <div class="notice">이 화면은 넣기만 돼요. 장부 보기·수정·삭제·설정은 안 돼요. 오늘·어제 거래만, 지어내지 말고, 넣기 전에 아래 목록에서 중복을 확인하세요. ${fmtTime(box.meta.expiresAt)}까지 열려 있어요. 지침: <a href="${ORIGIN}#agent">AI 에이전트가 해야 할 일</a></div>
+      <div class="card">
+        <label class="f">구분</label><div class="seg" id="ib-kind"><button aria-pressed="${f.kind === 'sales'}" data-k="sales">매출</button><button aria-pressed="${f.kind === 'expense'}" data-k="expense">지출</button></div>
+        <label class="f" for="ib-date">날짜</label><select class="i" id="ib-date">${[TODAY(), YESTERDAY()].map((d, i) => `<option value="${d}" ${d === f.date ? 'selected' : ''}>${d} (${i ? '어제' : '오늘'})</option>`).join('')}</select>
+        <label class="f" for="ib-source">출처 (어디서 읽었나)</label><select class="i" id="ib-source"><option value="">기타 (메모에 적기)</option>${side.map(c => `<option value="${esc(c.id)}" ${c.id === f.conn ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
+        ${f.kind === 'sales' ? `<label class="f" for="ib-stype">매출 구분</label><select class="i" id="ib-stype">${Object.entries(L.SALES_TYPES).map(([k, v]) => `<option value="${k}" ${k === f.salesType ? 'selected' : ''}>${v}</option>`).join('')}</select>`
+          : `<label class="f">가게 / 개인</label><div class="seg" id="ib-scope"><button aria-pressed="${f.scope === 'store'}" data-s="store">가게</button><button aria-pressed="${f.scope === 'personal'}" data-s="personal">개인</button></div>
+             <label class="f" for="ib-cat">카테고리</label><select class="i" id="ib-cat"><option value="">선택</option>${(f.scope === 'personal' ? C.personal : [...C.variable, ...C.fixed]).map(c => `<option ${c === f.category ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>`}
+        <label class="f" for="ib-amount">금액 (원)</label><input class="i" id="ib-amount" inputmode="numeric" value="${esc(f.amount)}" placeholder="0">
+        <label class="f" for="ib-memo">메모 (품목·출처, 200자까지)</label><input class="i" id="ib-memo" maxlength="200" value="${esc(f.memo)}" placeholder="예: 양파 10kg / 토스포스 일별 리포트">
+        <button class="btn" style="margin-top:12px" id="ib-put">입력함에 넣기</button></div>
+      <h3>이 입력함에 들어 있는 것 (${items.length}건, 사장님 확인 전)</h3>
+      <div class="card list">${items.map(it => `<div class="it"><div class="d">${md(it.date)}</div><div class="c"><b>${esc(it.kind === 'sales' ? (L.SALES_TYPES[it.salesType] || '') + ' 매출' : it.category)}</b><small>${esc([it.source, it.memo].filter(Boolean).join(' · '))}</small></div><div class="a">${won(it.amount)}</div></div>`).join('') || '<div class="muted small">아직 없어요.</div>'}</div>`);
+    const sync = () => { f.date = $('#ib-date').value; f.conn = $('#ib-source').value; f.amount = $('#ib-amount').value; f.memo = $('#ib-memo').value;
+      if ($('#ib-stype')) f.salesType = $('#ib-stype').value; if ($('#ib-cat')) f.category = $('#ib-cat').value; };
+    document.querySelectorAll('#ib-kind button').forEach(b => b.onclick = () => { sync(); f.kind = b.dataset.k; f.conn = ''; render(); });
+    document.querySelectorAll('#ib-scope button').forEach(b => b.onclick = () => { sync(); f.scope = b.dataset.s; f.category = f.scope === 'personal' ? '생활비' : ''; render(); });
+    $('#ib-source').onchange = () => { const c = conns.find(x => x.id === $('#ib-source').value); if (c?.salesType && $('#ib-stype')) $('#ib-stype').value = c.salesType; if (c?.category && $('#ib-cat') && !$('#ib-cat').value) $('#ib-cat').value = c.category; };
+    $('#ib-put').onclick = async () => {
+      sync();
+      const amount = Number(String(f.amount).replace(/[^\d]/g, '')) || 0, c = conns.find(x => x.id === f.conn);
+      if (!amount) return toast('금액을 넣어 주세요');
+      if (![TODAY(), YESTERDAY()].includes(f.date)) return toast('오늘·어제 거래만 넣을 수 있어요');
+      if (f.kind === 'expense' && !f.category) return toast('카테고리를 골라 주세요');
+      const item = { id: uid(), date: f.date, kind: f.kind, scope: f.kind === 'sales' ? 'store' : f.scope, category: f.kind === 'sales' ? L.SALES_TYPES[f.salesType] : f.category,
+        salesType: f.kind === 'sales' ? f.salesType : '', amount, conn: c ? c.id : '', source: c ? c.name : '', memo: f.memo.trim().slice(0, 200) };
+      const dup = box.items.find(x => x.date === item.date && x.kind === item.kind && x.amount === item.amount && (x.conn || '') === item.conn);
+      if (dup && !(await ask(`같은 날·같은 출처·같은 금액(${won(amount)})이 이미 있어요. 그래도 넣을까요?`, '그래도 넣기'))) return;
+      try { await DB.agentPut(INBOX, item); } catch (e) { return toast('넣지 못했어요: ' + (e.code || e.message)); }
+      box.items.push(item); f.amount = ''; f.memo = ''; toast('넣었어요 · 사장님 확인 대기'); render();
+    };
+  };
+  render();
 }
 
 function download(name, text, type) { const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(new Blob([text], { type })), download: name }); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); }
