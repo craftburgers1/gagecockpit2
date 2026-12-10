@@ -1,5 +1,5 @@
 // 가게콕핏2 — 계산 규칙(화면과 무관한 순수 함수). test.mjs 가 이 파일을 검사한다.
-export const VERSION = '2.3.2'; // 버전은 여기 한 곳만. 모든 화면이 이 값을 읽는다.
+export const VERSION = '2.4.0'; // 버전은 여기 한 곳만. 모든 화면이 이 값을 읽는다.
 
 export const SALES_TYPES = { hall: '홀', takeout: '포장', delivery: '배달', shop: '쇼핑' };
 
@@ -198,3 +198,7 @@ export function byItem(list) {
   for (const e of list) { const w = itemWord(e.memo) || e.category || '기타'; out[w] = (out[w] || 0) + (Number(e.amount) || 0); }
   return Object.entries(out).sort((a, b) => b[1] - a[1]);
 }
+
+// 에이전트 항목 중복: 같은 날·같은 구분·같은 금액에, 같은 연결(출처) — 연결이 없으면 같은 카테고리. 영수증 '분류 전'은 비교하지 않는다.
+export const dupOf = (entries, e) => entries.find(x => x.id !== e.id && x.status !== 'receipt' && x.date === e.date && x.kind === e.kind
+  && x.amount === e.amount && (e.conn ? x.conn === e.conn : x.category === e.category));

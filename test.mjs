@@ -66,3 +66,18 @@ console.log('ok — 모든 점검 통과');
   assert.ok(L.keywords(es[0]).includes('양파') && L.keywords(es[0]).includes('2026-12'));
   console.log('ok — v2.3 검색 점검 통과');
 }
+
+// v2.4 중복 가드
+{
+  const base = [{ id: 'a', date: '2026-12-10', kind: 'sales', amount: 300000, conn: 'pos1', category: '홀', status: 'confirmed' },
+    { id: 'b', date: '2026-12-10', kind: 'expense', amount: 12000, conn: null, category: '식자재', status: 'confirmed' },
+    { id: 'r', date: '2026-12-10', kind: 'expense', amount: 5000, category: '', status: 'receipt' }];
+  assert.ok(L.dupOf(base, { id: 'x', date: '2026-12-10', kind: 'sales', amount: 300000, conn: 'pos1', category: '홀' }), 'same day/conn/amount = dup');
+  assert.ok(!L.dupOf(base, { id: 'x', date: '2026-12-10', kind: 'sales', amount: 300000, conn: 'deli1', category: '홀' }), 'other channel is not dup');
+  assert.ok(!L.dupOf(base, { id: 'x', date: '2026-12-09', kind: 'sales', amount: 300000, conn: 'pos1', category: '홀' }), 'other day is not dup');
+  assert.ok(!L.dupOf(base, { id: 'x', date: '2026-12-10', kind: 'sales', amount: 300001, conn: 'pos1', category: '홀' }), 'other amount is not dup');
+  assert.ok(L.dupOf(base, { id: 'x', date: '2026-12-10', kind: 'expense', amount: 12000, conn: null, category: '식자재' }), 'no conn: same category = dup');
+  assert.ok(!L.dupOf(base, { id: 'x', date: '2026-12-10', kind: 'expense', amount: 5000, conn: null, category: '' }), 'receipt placeholder ignored');
+  assert.ok(!L.dupOf(base, { ...base[0] }), 'an entry is not its own dup');
+  console.log('ok — v2.4 중복 가드 점검 통과');
+}
