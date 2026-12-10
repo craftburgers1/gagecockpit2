@@ -76,9 +76,10 @@ h3 { font-size: 14px; margin: 16px 0 8px; color: var(--muted-ink); }
 .btn { border: 0; border-radius: 14px; padding: 12px 16px; font-weight: 700; background: var(--espresso); color: var(--paper); width: 100%; font-size: 15px; }
 .btn.sub { background: var(--cream); color: var(--ink); }
 .btn.line { background: transparent; border: 1px solid var(--rule); color: var(--ink); }
-.btn.sm { width: auto; padding: 8px 12px; font-size: 13px; border-radius: 11px; }
+.btn.sm { width: auto; padding: 8px 12px; font-size: 13px; border-radius: 11px; flex: none; white-space: nowrap; }
 .btn.danger { background: #f3ddd2; color: #8a4422; }
-.btns { display: flex; gap: 8px; margin-top: 10px; }
+.btns { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+.btns .btn { flex: 1 1 auto; width: auto; min-width: 0; white-space: nowrap; }
 
 label.f { display: block; font-size: 12px; color: var(--muted-ink); margin: 10px 0 4px; font-weight: 600; }
 input.i, select.i, textarea.i { width: 100%; padding: 11px 12px; border-radius: 12px; border: 1px solid var(--rule); background: #fff; font-size: 16px; }
@@ -96,11 +97,12 @@ nav.tabs a[aria-current="page"] { color: var(--ink); font-weight: 700; }
   width: 58px; height: 58px; border-radius: 50%; border: 0; background: var(--apricot); color: var(--espresso); font-size: 26px;
   box-shadow: 0 8px 20px rgba(30,28,24,.2); }
 
-dialog { border: 0; border-radius: 20px; padding: 0; width: min(520px, calc(100vw - 24px)); max-height: 88vh; background: var(--card); color: var(--ink); }
+dialog { border: 0; border-radius: 20px; padding: 0; width: min(520px, calc(100vw - 24px)); max-width: calc(100vw - 24px); max-height: 88vh; overflow-x: hidden; background: var(--card); color: var(--ink); }
 dialog::backdrop { background: rgba(30,28,24,.35); }
 dialog .dh { display: flex; align-items: center; padding: 14px 16px 6px; position: sticky; top: 0; background: var(--card); z-index: 1; }
 dialog .dh h3 { margin: 0; font-size: 16px; color: var(--ink); flex: 1; }
-dialog .db { padding: 4px 16px 18px; }
+dialog .db { padding: 4px 16px 18px; overflow-x: hidden; }
+dialog input, dialog select, dialog textarea { max-width: 100%; min-width: 0; }
 .x { border: 0; background: var(--cream); width: 32px; height: 32px; border-radius: 50%; font-size: 16px; }
 
 .receipt-img { width: 100%; max-height: 60vh; object-fit: contain; background: #f0ede7; border-radius: 12px; display: block; cursor: zoom-in; }
