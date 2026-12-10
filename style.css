@@ -167,3 +167,4 @@ table.j td.n { text-align: right; white-space: nowrap; }
 /* Muse 입력 모드: 설정·연결 바꾸는 버튼 숨김 */
 body.muse [data-del], body.muse [data-preset], body.muse #btnAddConn { display: none !important; }
 .notice.rule { font-size: 15px; line-height: 1.55; color: var(--espresso); background: var(--butter); border: 2px solid var(--brass); padding: 12px 14px; }
+.tag.ok { background: #dfead9; color: #3d5a34; }

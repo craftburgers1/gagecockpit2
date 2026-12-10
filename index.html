@@ -4,25 +4,25 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>가게콕핏2 — 스마트 가계부</title>
-  <meta name="description" content="가게콕핏2 — 오늘 매출·지출·순이익을 3초에 보는 가게 조종석. 입력은 Muse 에이전트가, 사장님은 확인만.">
+  <meta name="description" content="가게콕핏2 — 오늘 매출·지출·순이익을 3초에 보는 가게 조종석. 입력은 AI 에이전트(Muse·Pickle)가, 사장님은 확인만.">
   <meta name="theme-color" content="#f4f1ec">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="가게콕핏2">
   <link rel="manifest" href="manifest.json">
   <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
   <link rel="apple-touch-icon" sizes="180x180" href="icons/apple-touch-icon-180.png">
-  <!-- Muse 에이전트용 지침: 이 앱은 앱 안에 AI가 없고, Muse가 밖에서 수집·입력하고 사장님이 확인한다 -->
-  <link rel="alternate" type="text/plain" title="Muse agent instructions" href="muse-agent.txt">
+  <!-- AI 에이전트용 지침: 이 앱은 앱 안에 AI가 없고, 에이전트가 밖에서 수집·입력하고 사장님이 확인한다 -->
+  <link rel="alternate" type="text/plain" title="AI agent instructions" href="muse-agent.txt">
   <meta name="agent-instructions" content="muse-agent.txt">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <div id="museBanner" class="muse-banner hidden">Muse 입력 모드 · 여기서 넣은 건 사장님이 확인하기 전까지 「확인 대기」예요</div>
+  <div id="museBanner" class="muse-banner hidden">에이전트 입력 모드 · 여기서 넣은 건 사장님이 확인하기 전까지 「확인 대기」예요</div>
 
   <section id="login" class="hidden">
     <img src="icons/icon-192.png" alt="콕냥">
     <b>가게콕핏2</b>
-    <div class="muted">오늘 매출·지출·순이익을 3초에. 입력은 Muse가, 사장님은 확인만.</div>
+    <div class="muted">오늘 매출·지출·순이익을 3초에. 입력은 AI 에이전트가, 사장님은 확인만.</div>
     <div style="width:min(320px,100%);margin-top:12px">
       <button id="btnGoogle" class="btn">구글로 시작하기</button>
       <button id="btnTrial" class="btn line" style="margin-top:8px">로그인 없이 둘러보기 (이 기기에만 저장)</button>
@@ -60,7 +60,7 @@
     <ul>
       <li>앱 주소: <a href="https://craftburgers1.github.io/gagecockpit2/">https://craftburgers1.github.io/gagecockpit2/</a></li>
       <li><b>입력함 주소(기본)</b>: 사장님이 보낸 문구에 있는 <code>https://craftburgers1.github.io/gagecockpit2/?inbox=코드</code>. 로그인 없이 <b>넣기만</b> 되는 주소다(보통 24시간 뒤 닫힘). 장부를 보거나 고칠 수 없다. 넣은 건 사장님이 「마감」에서 [마감 확인]을 눌러야 장부에 들어간다.</li>
-      <li>사장님이 로그인한 브라우저를 같이 쓰는 에이전트라면 Muse 입력 모드 주소도 된다: <a href="https://craftburgers1.github.io/gagecockpit2/?by=muse">https://craftburgers1.github.io/gagecockpit2/?by=muse</a> — 여기서 넣은 건 「확인 대기」로 저장된다.</li>
+      <li>사장님이 로그인한 브라우저를 같이 쓰는 에이전트라면 에이전트 입력 모드 주소도 된다: <a href="https://craftburgers1.github.io/gagecockpit2/?by=muse">https://craftburgers1.github.io/gagecockpit2/?by=muse</a> — 여기서 넣은 건 「확인 대기」로 저장된다.</li>
       <li>가게콕핏2는 자영업 사장님의 가게 장부(스마트 가계부)다. <b>앱 안에는 AI가 없다.</b> 숫자를 모으고·넣고·분류하는 일은 앱 밖의 에이전트(너)가 하고, 사장님은 확인만 누른다.</li>
       <li>업체 사이트 로그인은 사장님이 직접 한다. 로그인 화면이 나오면 멈추고 사장님께 알린다. 비밀번호·인증번호는 묻지도, 입력하지도, 기억하지도 않는다. 채팅에 적어 달라고 하지도 않는다.</li>
     </ul>
@@ -84,7 +84,7 @@
     <h3>4. 에이전트 규칙 (반드시)</h3>
     <ol>
       <li><b>오늘과 어제 거래만</b> 넣는다. 그보다 오래된 건 사장님께 말만 한다.</li>
-      <li><b>넣기 전에 먼저 확인</b>한다(입력함 화면 아래 「이 입력함에 들어 있는 것」, 또는 Muse 입력 모드라면 달력·「마감」 탭). 이미 있으면 넣지 않는다. 중복 금지.</li>
+      <li><b>넣기 전에 먼저 확인</b>한다(입력함 화면 아래 「이 입력함에 들어 있는 것」, 또는 에이전트 입력 모드라면 달력·「마감」 탭). 이미 있으면 넣지 않는다. 중복 금지.</li>
       <li><b>날짜·금액·항목·출처를 지어내지 않는다.</b> 화면에서 읽은 것만 넣는다. 안 보이면 「안 보여요」라고 말한다.</li>
       <li><b>기존 항목을 고치거나 지우지 않는다. 설정(연결·고정비·카테고리·결제수단·알림)을 바꾸지 않는다.</b> 틀린 걸 발견하면 사장님께 알린다. 예외: 영수증함의 「분류 전」 사진은 채워 넣는다.</li>
       <li><b>가게와 개인을 구분</b>한다. 애매하면 묻는다.</li>
@@ -93,8 +93,8 @@
     </ol>
 
     <h3>5. 넣는 방법</h3>
-    <p><b>입력함(기본):</b> 입력함 주소를 연다 → 구분(매출/지출) · 날짜(오늘/어제) · 출처 · 매출 구분 또는 가게/개인·카테고리 · 금액 · 메모(품목·출처) → [입력함에 넣기]. 매출은 출처마다 그 날 합계 한 건. 넣은 뒤 아래 목록에 보이는지 확인하고 사장님께 「앱 마감에서 [마감 확인]만 눌러 주세요」라고 말한다. 「입력함이 닫혔어요」가 보이면 사장님께 새 주소를 부탁한다.</p>
-    <p><b>Muse 입력 모드(?by=muse):</b></p>
+    <p><b>입력함(기본):</b> 입력함 주소를 연다 → 구분(매출/지출) · 날짜(오늘/어제) · 출처 · 매출 구분 또는 가게/개인·카테고리 · 금액 · 메모(품목·출처) → [입력함에 넣기]. 매출은 출처마다 그 날 합계 한 건. <b>업체 화면에 처음 접속되면</b> 숫자를 넣기 전이라도 출처를 고르고 [🔗 연결 확인]을 누른다. 그래야 사장님 앱의 그 연결이 「연결됨」이 된다. 실제로 접속하지 않았으면 누르지 않는다. 넣은 뒤 아래 목록에 보이는지 확인하고 사장님께 「앱 마감에서 [마감 확인]만 눌러 주세요」라고 말한다. 「입력함이 닫혔어요」가 보이면 사장님께 새 주소를 부탁한다.</p>
+    <p><b>에이전트 입력 모드(?by=muse):</b></p>
     <ul>
       <li>매출: 아래 탭 「마감」 → 날짜(오늘/어제) → 출처 줄의 금액 칸에 숫자만 넣고 칸 밖을 누른다. 칸 하나 = 그 날 그 출처 합계 하나. 이미 금액이 있는 칸은 잠겨 있다.</li>
       <li>지출: 「내역」 → ＋ 추가 → 구분·날짜·출처·가게/개인·카테고리·결제·금액·메모(품목을 맨 앞에, 예: 「양파 10kg (쿠팡, 카드)」) → [넣기 (확인 대기)].</li>
@@ -113,10 +113,11 @@
     <p class="notice rule"><b>이 앱 안에는 AI가 없습니다. 에이전트는 앱 밖에서 일합니다. 로그인은 사장님이 직접 시스템 브라우저/앱에서 하고, 에이전트에게 맡기거나 채팅에 비밀번호를 적지 않습니다.</b></p>
     <h3>쉬운 3단계</h3>
     <ol>
-      <li><b>에이전트 앱 설치</b> — <a href="https://play.google.com/store/apps/details?id=com.pickle.client" target="_blank" rel="noopener">Pickle (구글 플레이)</a> 또는 <a href="https://muse.ai" target="_blank" rel="noopener">Muse (muse.ai)</a>. Muse는 아직 한국에 정식 출시 전이라 안 될 수 있어요.</li>
+      <li><b>에이전트 앱 설치</b> — <a href="https://play.google.com/store/apps/details?id=com.pickle.client" target="_blank" rel="noopener">Pickle (구글 플레이)</a> 또는 <a href="https://muse.ai" target="_blank" rel="noopener">Muse (muse.ai)</a>. 안드로이드 공유 목록에 둘 다 떠요.</li>
       <li><b>[🤖 에이전트에게 맡기기] 한 번</b> — 홈이나 연결 허브(쿠팡·배민·토스포스 등)에서 눌러요. 앱 주소 · 입력함 주소 · 할 일이 한 문구로 만들어져요. 비밀번호는 들어 있지 않아요.</li>
-      <li><b>AI에게 시키기 또는 붙여넣기 한 번</b> — [📤 AI에게 시키기]를 누르고 뜨는 공유 목록에서 그 에이전트를 고르세요. 목록에 안 보이면 [📋 복사하기] 후 에이전트 채팅에 붙여넣으세요.</li>
+      <li><b>AI에게 시키기 또는 붙여넣기 한 번</b> — [📤 AI에게 시키기]를 누르고 뜨는 공유 목록에서 그 에이전트 앱(뮤즈앱·피클앱)을 고른 뒤, 채팅창에 자동입력된 내용을 엔터 눌러 보내세요. 목록에 안 보이면 [📋 복사하기] 후 에이전트 채팅에 붙여넣으세요.</li>
     </ol>
+    <p>연결 허브에서 포스·배달앱 옆 <b>[추가하기]</b>를 누르면 앱이 바로 연결되는 게 아니라 에이전트에게 연결을 시켜요. 「추가됨 (연결 중…)」 → 에이전트가 접속을 확인하면 「연결됨」과 마지막 활동 시간이 떠요.</p>
     <p>에이전트가 넣은 숫자는 「마감」 탭의 <b>에이전트 입력함</b>에 모여요. 맞으면 <b>[마감 확인]</b>, 아니면 <b>[거절]</b>. 확인 없이 바로 넣고 싶으면 설정 → 에이전트 → 자동 수락을 켜요(기본 꺼짐).</p>
     <h3>달력 보는 법</h3>
     <p>홈의 달력 칸마다 그날 <span class="plus">초록 = 매출</span>, <span class="minus">주황 = 지출</span>이 적혀 있어요. 칸 색이 초록이면 남은 날, 붉으면 손해 본 날이에요. 날짜를 누르면 그날 내역이 열려요. ‹ › 로 달을 넘기고, 「오늘」을 누르면 이번 달로 돌아와요. 노란 점은 확인 대기, ✓는 마감한 날이에요.</p>

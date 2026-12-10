@@ -27,9 +27,10 @@ service cloud.firestore {
         allow create: if open()
           && d().keys().hasOnly(['id', 'date', 'kind', 'scope', 'category', 'salesType', 'amount', 'conn', 'source', 'memo', 'createdAt'])
           && d().id == item
-          && d().kind in ['sales', 'expense']
+          && d().kind in ['sales', 'expense', 'ping']          // ping = 에이전트의 '연결 확인'(금액 0)
           && d().scope in ['store', 'personal']
-          && d().amount is int && d().amount > 0 && d().amount < 1000000000
+          && d().amount is int && d().amount < 1000000000
+          && ((d().kind == 'ping' && d().amount == 0) || (d().kind != 'ping' && d().amount > 0))
           && d().date is string && d().date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
           && d().memo is string && d().memo.size() <= 200
           && d().createdAt == request.time;

@@ -1,4 +1,4 @@
-// 가게콕핏2 화면. 앱 안에는 AI가 없다: 숫자 수집·입력·분류는 밖의 Muse 에이전트가, 사장님은 확인만.
+// 가게콕핏2 화면. 앱 안에는 AI가 없다: 숫자 수집·입력·분류는 밖의 에이전트(Muse·Pickle)가, 사장님은 확인만.
 import * as L from './logic.js';
 import * as DB from './store.js';
 
@@ -13,7 +13,10 @@ const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 
 const QS = new URLSearchParams(location.search);
 const BY = QS.get('by') === 'muse' ? 'muse' : 'owner';
 const INBOX = /^[A-Z2-9]{12}$/.test(QS.get('inbox') || '') ? QS.get('inbox') : null; // 에이전트 전용 입력함(넣기만)
-const AGENTS = { muse: { name: 'Muse', url: 'https://muse.ai' }, pickle: { name: 'Pickle', url: 'https://play.google.com/store/apps/details?id=com.pickle.client' } };
+const AGENTS = { muse: { name: 'Muse', ko: '뮤즈', jong: false, url: 'https://muse.ai' }, pickle: { name: 'Pickle', ko: '피클', jong: true, url: 'https://play.google.com/store/apps/details?id=com.pickle.client' } };
+// 고른 에이전트 이름 + 맞는 조사 (Muse가 / Pickle이)
+const AG = () => { const a = AGENTS[S.settings.agent] || AGENTS.muse, j = (x, y) => a.name + (a.jong ? x : y); return { n: a.name, ko: a.ko, ga: j('이', '가'), eul: j('을', '를') }; };
+const tsMs = t => t?.toMillis ? t.toMillis() : (typeof t === 'number' ? t : 0);
 const ORIGIN = location.origin + location.pathname.replace(/[^/]*$/, '');
 
 const DEFAULT_SETTINGS = () => ({ storeName: '', connections: [], fixed: [], customCats: [], pays: ['카드', '현금', '계좌이체'],
@@ -58,7 +61,7 @@ async function start() {
   await refreshInbox();
   $('#hdrMode').textContent = DB.modeLabel();
   if (!started) { started = true; addEventListener('hashchange', route); setInterval(checkNotify, 60000);
-    addEventListener('visibilitychange', async () => { if (document.visibilityState === 'visible' && !$('#dlg').open) { const n = S.inbox.length; await refreshInbox(); if (S.inbox.length !== n) route(); } }); }
+    addEventListener('visibilitychange', async () => { if (document.visibilityState === 'visible' && !$('#dlg').open) { if (await refreshInbox()) route(); } }); }
   route();
 }
 // 이번 달 고정비를 템플릿에서 한 번만 만든다(정해진 id라 중복 없음)
@@ -94,7 +97,7 @@ function cockpit() {
   const alerts = [];
   const pend = S.entries.filter(e => e.status === 'pending');
   if (S.inbox.length) alerts.push(['📥', `에이전트 입력함에 ${S.inbox.length}건 — 마감에서 확인`, '#close']);
-  if (pend.length) alerts.push(['📝', `Muse 입력 확인 대기 ${pend.length}건`, '#list?pending']);
+  if (pend.length) alerts.push(['📝', `에이전트 입력 확인 대기 ${pend.length}건`, '#list?pending']);
   const rc = S.entries.filter(e => e.status === 'receipt').length;
   if (rc) alerts.push(['📷', `분류 기다리는 영수증 ${rc}장 — 에이전트가 채우면 확인`, '#receipts']);
   const mis = S.entries.filter(e => L.ymOf(e.date) === L.ymOf(today) && L.misclassified(e));
@@ -209,9 +212,9 @@ const fmtTime = ms => new Date(ms).toLocaleString('ko-KR', { month: 'numeric', d
 // 입력함: 6시간 넘게 남았으면 재사용, 아니면 새로 (기한 24시간)
 async function ensureInbox() {
   const ib = S.settings.inbox;
-  if (ib && ib.expiresAt - Date.now() > 6 * 3600e3) return ib;
+  if (ib && ib.expiresAt - Date.now() > 6 * 3600e3 && S.settings.connections.every(c => (ib.connIds || []).includes(c.id))) return ib;
   const conns = S.settings.connections.map(c => ({ id: c.id, name: c.name, type: c.type, side: c.side, salesType: c.salesType || '', category: c.category || '' }));
-  S.settings.inbox = await DB.createInbox(conns, 24); await saveSettings();
+  S.settings.inbox = { ...(await DB.createInbox(conns, 24)), connIds: conns.map(c => c.id) }; await saveSettings();
   return S.settings.inbox;
 }
 function agentText(c, ib) {
@@ -224,7 +227,8 @@ function agentText(c, ib) {
 2) 숫자는 에이전트 입력함에 넣어 주세요 (로그인 없이 '넣기'만 되는 주소, ${ib ? fmtTime(ib.expiresAt) + '까지' : '24시간'}):
 ${ib ? `${ORIGIN}?inbox=${ib.code}` : '(입력함 주소를 만들지 못했어요. 앱에서 다시 눌러 주세요)'}
    넣은 건 제가 앱 「마감」에서 확인해야 장부에 들어가요.
-3) 앱 주소(참고): ${ORIGIN}
+3) ${c && c.type !== 'receipt' ? `「${c.name}」에 접속되면(로그인은 제가 직접) 숫자를 넣기 전이라도 입력함에서 출처 「${c.name}」을 고르고 [연결 확인]을 눌러 주세요. 그래야 앱에 '연결됨'이 떠요.` : '숫자를 넣으면 앱에 그 출처가 「연결됨」으로 떠요.'}
+4) 앱 주소(참고): ${ORIGIN}
 
 규칙: 오늘·어제 거래만 / 넣기 전에 입력함에 이미 있는지 확인해서 중복 금지 / 날짜·금액·항목·출처를 지어내지 않기 / 장부 수정·삭제와 설정 변경 금지 / 가게와 개인 구분 / 은행·카드·대출·보험·투자 금액은 가게 매출·지출로 넣지 않기.
 업체 사이트 로그인은 제가 직접 할게요. 로그인 화면이 나오면 멈추고 알려 주세요. 비밀번호·인증번호는 묻지도 받지도 마세요.`;
@@ -234,32 +238,59 @@ async function copyText(t) {
   try { await navigator.clipboard.writeText(t); toast('복사했어요. 에이전트 채팅에 붙여넣으세요'); return true; }
   catch { const ta = $('#h-text'); if (ta) { ta.focus(); ta.select(); } toast('자동 복사가 안 돼요. 문구를 길게 눌러 복사해 주세요'); return false; }
 }
-// 넘겨주기 창: AI에게 시키기(=navigator.share, 시스템 공유 목록) 또는 복사하기. 앱이 에이전트 채팅을 직접 열거나 미리 채우지는 못한다.
-async function handoff(c) {
+// 공유 시트(navigator.share)를 연다. 사용자 탭(제스처) 안에서 불러야 열린다. 안 되면 복사.
+async function doShare(t) {
+  if (navigator.share) {
+    try { await navigator.share({ title: '가게콕핏2 장부 입력 부탁', text: t }); toast(`${AG().n}에게 보냈어요`); markHanded(); return true; }
+    catch (e) { if (e.name === 'AbortError') return false; }
+  }
+  const ok = await copyText(t);
+  if (ok) toast('이 기기는 공유 목록이 안 열려서 대신 복사했어요. 에이전트 채팅에 붙여넣으세요');
+  markHanded(); return ok;
+}
+// 공유 시트 전에 한 번 안내(고른 에이전트 이름으로). '다시 보지 않기'면 바로 공유.
+async function shareFlow(t, c) {
+  if (S.settings.hideShareTip) { if (!(await doShare(t)) && !$('#dlg').open) handoff(c, true); return; }
+  const a = AG(), ag = S.settings.agent in AGENTS ? S.settings.agent : 'muse';
+  dialog(`${a.n}에게 시키기`, `
+    <label class="f">어느 에이전트에게?</label>
+    <div class="seg">${Object.entries(AGENTS).map(([k, x]) => `<button aria-pressed="${k === ag}" data-tag="${k}">${x.name}</button>`).join('')}</div>
+    <p class="notice rule" id="tip-text">공유하기 화면이 나오면 <b>${a.ko}앱</b>을 선택하고, <b>${a.ko}앱</b>에 자동입력된 채팅창의 내용을 엔터 눌러 명령하세요</p>
+    <label class="row" style="gap:8px"><input type="checkbox" id="tip-hide"><span>다시 보지 않기</span></label>
+    <div class="btns"><button class="btn" id="tip-go">📤 AI에게 시키기</button><button class="btn sub" id="tip-copy">📋 복사하기</button></div>`);
+  document.querySelectorAll('[data-tag]').forEach(b => b.onclick = async () => { S.settings.agent = b.dataset.tag; await saveSettings(); shareFlow(agentText(c, S.settings.inbox), c); });
+  const hide = async () => { if ($('#tip-hide').checked) { S.settings.hideShareTip = true; await saveSettings(); } };
+  $('#tip-go').onclick = async () => { const p = doShare(t); closeDialog(); await p; hide(); };
+  $('#tip-copy').onclick = async () => { await copyText(t); markHanded(); hide(); };
+}
+// 넘겨주기 창: AI에게 시키기(=navigator.share, 시스템 공유 목록) 또는 복사하기. 앱이 에이전트 채팅을 직접 열지는 못한다.
+async function handoff(c, quiet) {
   if (BY === 'muse') return toast('에이전트 입력 모드에서는 쓸 수 없어요');
   let ib = null;
   try { ib = await ensureInbox(); } catch (e) { console.warn('inbox', e); toast('입력함을 만들지 못했어요: ' + (e.code || e.message)); }
-  const t = agentText(c, ib), ag = S.settings.agent in AGENTS ? S.settings.agent : 'muse';
+  const t = agentText(c, ib), ag = S.settings.agent in AGENTS ? S.settings.agent : 'muse', a = AG();
   dialog(`에이전트에게 맡기기${c ? ' · ' + c.name : ''}`, `
     <label class="f">어느 에이전트에게?</label>
-    <div class="seg" id="h-ag">${Object.entries(AGENTS).map(([k, a]) => `<button aria-pressed="${k === ag}" data-ag="${k}">${a.name}</button>`).join('')}</div>
-    <div class="muted small" style="margin-top:6px">[📤 AI에게 시키기]를 누르고 뜨는 공유 목록에서 <b id="h-agname">${AGENTS[ag].name}</b>을(를) 고르세요. 목록에 안 보이면 [📋 복사하기] 후 에이전트 채팅에 붙여넣으세요.
-      ${ag === 'muse' ? 'Muse는 아직 한국에 정식 출시 전이라 안 될 수 있어요.' : ''}</div>
-    ${c && GUIDES[c.type] ? `<ol class="steps small">${GUIDES[c.type].map(s => `<li>${esc(s)}</li>`).join('')}</ol>` : ''}
+    <div class="seg" id="h-ag">${Object.entries(AGENTS).map(([k, x]) => `<button aria-pressed="${k === ag}" data-ag="${k}">${x.name}</button>`).join('')}</div>
+    <div class="muted small" style="margin-top:6px">[📤 AI에게 시키기]를 누르고 뜨는 공유 목록에서 <b id="h-agname">${a.eul}</b> 고르세요. 목록에 안 보이면 [📋 복사하기] 후 ${a.n} 채팅에 붙여넣으세요.</div>
+    ${c && GUIDES[c.type] ? `<ol class="steps small">${GUIDES[c.type](a).map(s => `<li>${esc(s)}</li>`).join('')}</ol>` : ''}
     ${c?.url ? `<a class="btn line sm" style="display:block;text-align:center;text-decoration:none" href="${esc(c.url)}" target="_blank" rel="noopener">${esc(c.name)} 사이트 열기 (로그인은 사장님이 직접)</a>` : ''}
     <label class="f" for="h-text">보낼 문구 (비밀번호 없음)</label><textarea class="i" id="h-text" rows="10" readonly>${esc(t)}</textarea>
     ${ib?.local ? '<div class="muted small">체험 모드에서는 입력함이 이 기기에서만 열려요. 다른 기기의 에이전트가 쓰려면 구글 로그인이 필요해요.</div>' : ''}
     <div class="btns"><button class="btn" id="h-share">📤 AI에게 시키기</button><button class="btn sub" id="h-copy">📋 복사하기</button></div>`);
   document.querySelectorAll('[data-ag]').forEach(b => b.onclick = async () => { S.settings.agent = b.dataset.ag; await saveSettings(); handoff(c); });
   $('#h-copy').onclick = async () => { await copyText(t); markHanded(); };
-  $('#h-share').onclick = async () => {
-    if (navigator.share) {
-      try { await navigator.share({ title: '가게콕핏2 장부 입력 부탁', text: t }); toast('에이전트에게 보냈어요'); markHanded(); return; }
-      catch (e) { if (e.name === 'AbortError') return; }
-    }
-    if (await copyText(t)) toast('이 기기는 공유 목록이 안 열려서 대신 복사했어요. 에이전트 채팅에 붙여넣으세요');
-    markHanded();
-  };
+  $('#h-share').onclick = () => { if (S.settings.hideShareTip) doShare(t); else shareFlow(t, c); };
+  if (quiet) toast('공유 목록을 열지 못했어요. [📤 AI에게 시키기]를 한 번 더 눌러 주세요');
+}
+// 연결 허브 [추가하기]: 앱 안 연결이 아니라, 바로 에이전트에게 연결을 시킨다. 상태는 '추가됨 (연결 중…)'으로 저장.
+async function addAndHandoff(c) {
+  c.status = c.status === 'connected' ? 'connected' : 'pending'; c.addedAt = c.addedAt || Date.now();
+  if (!conn(c.id)) S.settings.connections.push(c);
+  await saveSettings(); if (location.hash.startsWith('#hub')) hub();
+  let ib = null;
+  try { ib = await ensureInbox(); } catch (e) { console.warn('inbox', e); return handoff(c); }
+  shareFlow(agentText(c, ib), c);
 }
 function agentView() {
   view(`<div class="doc">${$('#ai-agent-instructions').innerHTML}</div>
@@ -311,7 +342,7 @@ function closeView() {
   const rows = salesConns.map(c => {
     const es = ofDay.filter(e => e.kind === 'sales' && e.conn === c.id);
     const pending = es.some(e => e.status === 'pending');
-    const src = es.length ? (es.some(e => e.by === 'muse') ? 'Muse 입력' : '직접 입력') : '아직 없음';
+    const src = es.length ? (es.some(e => e.by === 'muse' || e.by === 'agent') ? '에이전트 입력' : '직접 입력') : '아직 없음';
     return `<div class="it"><div class="c"><b>${esc(c.name)}</b> <span class="tag">${L.SALES_TYPES[c.salesType] || '홀'}</span>
       <small>${src}${pending ? ' · <span class="tag wait">확인 대기</span>' : ''}</small></div>
       <input class="i" style="width:130px;text-align:right" inputmode="numeric" data-conn="${c.id}" id="close-${c.id}" aria-label="${esc(c.name)} 매출" value="${es.length ? L.sum(es) : ''}" placeholder="0" ${BY === 'muse' && (es.length || d < YESTERDAY()) ? 'disabled title="이미 있거나 오래된 날이라 에이전트는 바꿀 수 없어요"' : ''}></div>`;
@@ -370,7 +401,7 @@ function closeView() {
 function itemRow(e) {
   const c = e.kind === 'sales' ? (L.SALES_TYPES[e.salesType] || '홀') + ' 매출' : e.category || '분류 전';
   const tags = (e.status === 'pending' ? '<span class="tag wait">확인 대기</span>' : '') + (e.status === 'receipt' ? '<span class="tag wait">분류 전</span>' : '')
-    + (e.scope === 'personal' ? '<span class="tag p">개인</span>' : '') + (e.by === 'muse' ? '<span class="tag">Muse</span>' : e.by === 'agent' ? '<span class="tag">에이전트</span>' : '') + (e.fixedTpl ? '<span class="tag">고정비</span>' : '') + (e.date > TODAY() ? '<span class="tag">예정</span>' : '')
+    + (e.scope === 'personal' ? '<span class="tag p">개인</span>' : '') + (e.by === 'muse' || e.by === 'agent' ? '<span class="tag">에이전트</span>' : '') + (e.fixedTpl ? '<span class="tag">고정비</span>' : '') + (e.date > TODAY() ? '<span class="tag">예정</span>' : '')
     + (L.misclassified(e) ? `<span class="tag wait">분류 확인: ${L.suggestCat(e.memo)}?</span>` : '');
   const item = (e.memo || '').trim().split(/\s+/)[0];
   const cheap = e.kind === 'expense' && L.LOWEST_PRICE_CATS.includes(e.category) && item
@@ -425,7 +456,7 @@ function openEntry(e, preset = {}) {
     const side = e.kind === 'sales' ? 'sales' : 'expense';
     const cs = S.settings.connections.filter(c => c.side === side);
     const catOpts = e.scope === 'personal' ? C.personal : [...C.variable, ...C.fixed];
-    dialog(isNew ? (BY === 'muse' ? 'Muse 입력' : '직접 추가') : '내역 수정', `
+    dialog(isNew ? (BY === 'muse' ? '에이전트 입력' : '직접 추가') : '내역 수정', `
       ${e.status === 'receipt' || e.receipt ? `<img class="receipt-img" id="rImg" alt="영수증 사진">` : ''}
       <label class="f">구분</label><div class="seg" id="f-kind"><button aria-pressed="${e.kind === 'sales'}" data-k="sales">매출</button><button aria-pressed="${e.kind === 'expense'}" data-k="expense">지출</button></div>
       <label class="f" for="f-date">날짜</label><input class="i" type="date" id="f-date" value="${e.date}" ${BY === 'muse' ? `min="${YESTERDAY()}" max="${TODAY()}"` : ''}>
@@ -479,17 +510,17 @@ async function onReceipt(file) {
     const rConn = S.settings.connections.find(c => c.type === 'receipt');
     await DB.putImg(id, data);
     await save({ id, date: TODAY(), kind: 'expense', scope: 'store', category: '', amount: 0, memo: '', status: 'receipt', receipt: true, conn: rConn?.id || null, by: 'owner' });
-    toast('영수증함에 넣었어요. Muse가 분류하면 확인만 해 주세요');
+    toast(`영수증함에 넣었어요. ${AG().ga} 분류하면 확인만 해 주세요`);
     location.hash = '#receipts'; route();
   } catch (err) { toast('사진을 저장하지 못했어요: ' + err.message); }
 }
 function receipts() {
   const rs = S.entries.filter(e => e.status === 'receipt' || (e.receipt && e.status === 'pending')).sort((a, b) => b.date.localeCompare(a.date));
   view(`<h2>영수증함</h2>
-    <div class="card"><b>어떻게 되나요?</b><ol class="steps"><li>📷 버튼으로 영수증 사진 1장</li><li>Muse가 사진을 보고 금액·카테고리·가게/개인을 채워요 (앱 안의 AI가 아니에요)</li><li>사장님은 [맞아요] 한 번</li></ol>
+    <div class="card"><b>어떻게 되나요?</b><ol class="steps"><li>📷 버튼으로 영수증 사진 1장</li><li>${AG().ga} 사진을 보고 금액·카테고리·가게/개인을 채워요 (앱 안의 AI가 아니에요)</li><li>사장님은 [맞아요] 한 번</li></ol>
     <button class="btn sub sm" id="btnMuseR">🤖 에이전트에게 맡기기</button></div>
     <div class="card list">${rs.map(e => `<div class="it"><div class="d">${md(e.date)}</div><div class="c"><b>${e.status === 'receipt' ? '분류 전' : esc(e.category)}</b>
-      <small>${e.status === 'receipt' ? 'Muse가 채우길 기다리는 중' : `${esc(e.memo)} · ${e.scope === 'personal' ? '개인' : '가게'} · Muse 입력`}</small></div>
+      <small>${e.status === 'receipt' ? `${AG().ga} 채우길 기다리는 중` : `${esc(e.memo)} · ${e.scope === 'personal' ? '개인' : '가게'} · 에이전트 입력`}</small></div>
       <div class="a">${e.amount ? won(e.amount) : ''}</div><button class="ib" data-edit="${e.id}">${e.status === 'pending' && BY !== 'muse' ? '확인' : '열기'}</button></div>`).join('') || '<div class="muted">기다리는 영수증이 없어요.</div>'}</div>`);
   $('#btnMuseR').onclick = () => handoff({ name: '오프라인 영수증', type: 'receipt' });
   bindRows();
@@ -497,27 +528,32 @@ function receipts() {
 
 // ───────── 연결 허브: 종류별, 어떤 업체든 추가·삭제. 프리셋은 예시일 뿐 ─────────
 const GUIDES = {
-  pos: ['사장님이 포스 관리자 사이트(또는 앱)를 열고 직접 로그인해요', '매출 리포트 → 오늘(일별) 매출 화면을 띄워요', 'Muse가 화면의 합계를 읽어요 (홀·포장이 나뉘면 따로)', 'Muse가 가게콕핏2 마감 화면 이 연결 칸에 넣어요 → 확인 대기', '사장님이 마감 화면에서 [마감 확인] 한 번'],
-  delivery: ['사장님이 배달앱 사장님 사이트를 열고 직접 로그인해요', '주문내역 또는 정산 → 오늘 주문 합계 화면', 'Muse가 주문 금액 합계를 읽어요 (수수료·광고비는 월 정산 때 지출로)', 'Muse가 마감 화면 이 연결 칸에 넣어요 → 확인 대기', '사장님이 [마감 확인]'],
-  shop: ['사장님이 쇼핑몰을 열고 직접 로그인해요', '주문/구매 내역 화면을 띄워요', 'Muse가 품목·금액·날짜를 읽고 카테고리(식자재·포장·소모품·비품 등)를 정해요', 'Muse가 내역에 넣어요 → 확인 대기', '사장님이 내역에서 [맞아요]'],
-  supply: ['거래처 주문내역·거래명세서 화면이나 종이 명세서 사진을 준비해요', 'Muse가 품목·용량·수량·금액을 읽어요', 'Muse가 지출(기본 카테고리)로 넣어요 → 확인 대기', '사장님이 [맞아요]'],
-  receipt: ['📷 버튼으로 영수증 사진을 찍어 영수증함에 넣어요', 'Muse가 영수증함을 열어 금액·카테고리·가게/개인을 채워요', '사장님이 [맞아요] 한 번'],
+  pos: a => ['사장님이 포스 관리자 사이트(또는 앱)를 열고 직접 로그인해요', '매출 리포트 → 오늘(일별) 매출 화면을 띄워요', `${a.ga} 화면의 합계를 읽어요 (홀·포장이 나뉘면 따로)`, `${a.ga} 가게콕핏2 마감 화면 이 연결 칸에 넣어요 → 확인 대기`, '사장님이 마감 화면에서 [마감 확인] 한 번'],
+  delivery: a => ['사장님이 배달앱 사장님 사이트를 열고 직접 로그인해요', '주문내역 또는 정산 → 오늘 주문 합계 화면', `${a.ga} 주문 금액 합계를 읽어요 (수수료·광고비는 월 정산 때 지출로)`, `${a.ga} 마감 화면 이 연결 칸에 넣어요 → 확인 대기`, '사장님이 [마감 확인]'],
+  shop: a => ['사장님이 쇼핑몰을 열고 직접 로그인해요', '주문/구매 내역 화면을 띄워요', `${a.ga} 품목·금액·날짜를 읽고 카테고리(식자재·포장·소모품·비품 등)를 정해요`, `${a.ga} 내역에 넣어요 → 확인 대기`, '사장님이 내역에서 [맞아요]'],
+  supply: a => ['거래처 주문내역·거래명세서 화면이나 종이 명세서 사진을 준비해요', `${a.ga} 품목·용량·수량·금액을 읽어요`, `${a.ga} 지출(기본 카테고리)로 넣어요 → 확인 대기`, '사장님이 [맞아요]'],
+  receipt: a => ['📷 버튼으로 영수증 사진을 찍어 영수증함에 넣어요', `${a.ga} 영수증함을 열어 금액·카테고리·가게/개인을 채워요`, '사장님이 [맞아요] 한 번'],
 };
+function connState(c) {
+  if (c.status === 'connected') return `<span class="tag ok">연결됨</span><small>마지막 에이전트 활동 ${c.lastAgentAt ? fmtTime(c.lastAgentAt) : '-'}</small>`;
+  return `<span class="tag wait">추가됨 (연결 중…)</span><small>${AG().ga} 연결을 확인하면 「연결됨」으로 바뀌어요</small>`;
+}
 function hub() {
-  const cs = S.settings.connections, names = new Set(cs.map(c => c.name));
+  const cs = S.settings.connections, names = new Set(cs.map(c => c.name)), a = AG();
   view(`<h2>연결 허브</h2>
-    <div class="muted">쓰는 곳만 고르세요. 목록에 없으면 <b>＋ 연결 추가</b>로 어떤 업체든 넣을 수 있어요. 비밀번호는 저장하지도 묻지도 않아요. 숫자는 Muse가 사장님 화면에서 읽어 넣어요.</div>
+    <div class="muted">[추가하기]를 누르면 앱이 바로 연결되는 게 아니라 <b>${a.eul}</b> 공유 목록으로 불러 연결을 시켜요. ${a.ga} 접속을 확인해 주면 「연결됨」과 마지막 활동 시간이 떠요. 비밀번호는 저장하지도 묻지도 않아요. 목록에 없으면 <b>＋ 연결 추가</b>.</div>
     ${Object.entries(L.CONN_TYPES).map(([t, T]) => `<h3>${T.icon} ${T.label}</h3><div class="card list">
-      ${cs.filter(c => c.type === t).map(c => `<div class="it"><div class="c"><b>${esc(c.name)}</b><small>${c.side === 'sales' ? '매출 · ' + (L.SALES_TYPES[c.salesType] || '홀') : '지출' + (c.category ? ' · 기본 ' + esc(c.category) : '')}${c.url ? ' · ' + esc(c.url) : ''}</small></div>
-        <button class="ib" data-muse="${c.id}">에이전트에게 맡기기</button><button class="ib" data-del="${c.id}" aria-label="삭제">🗑</button></div>`).join('') || '<div class="muted small">아직 없음</div>'}
+      ${cs.filter(c => c.type === t).map(c => `<div class="it"><div class="c"><b>${esc(c.name)}</b> ${connState(c)}</div>
+        <button class="ib" data-muse="${c.id}">${c.status === 'connected' ? '에이전트에게 맡기기' : '다시 시키기'}</button><button class="ib" data-del="${c.id}" aria-label="${esc(c.name)} 삭제">🗑</button></div>`).join('')}
+      ${L.PRESETS.filter(p => p.type === t && !names.has(p.name)).map(p => `<div class="it"><div class="c"><b>${esc(p.name)}</b><small>추천 예시</small></div>
+        <button class="btn sm" data-preset="${esc(p.name)}">추가하기</button></div>`).join('')}
+      ${cs.some(c => c.type === t) || L.PRESETS.some(p => p.type === t && !names.has(p.name)) ? '' : '<div class="muted small">아직 없음</div>'}
       </div>`).join('')}
-    <h3>추천 예시 (누르면 추가)</h3>
-    <div class="chips">${L.PRESETS.filter(p => !names.has(p.name)).map(p => `<button class="chip" data-preset="${esc(p.name)}">＋ ${esc(p.name)}</button>`).join('') || '<span class="muted small">모두 추가했어요</span>'}</div>
     <button class="btn" style="margin-top:14px" id="btnAddConn">＋ 연결 추가 (다른 포스·배달앱·쇼핑몰·공급처)</button>
-    <div class="muted small" style="margin-top:10px">Muse 지침 전문: <a href="muse-agent.txt" target="_blank">muse-agent.txt</a></div>`);
-  document.querySelectorAll('[data-preset]').forEach(b => b.onclick = async () => { const p = L.PRESETS.find(x => x.name === b.dataset.preset); S.settings.connections.push({ id: uid(), ...p }); await saveSettings(); hub(); });
+    <div class="muted small" style="margin-top:10px">에이전트 지침 전문: <a href="muse-agent.txt" target="_blank">muse-agent.txt</a></div>`);
+  document.querySelectorAll('[data-preset]').forEach(b => b.onclick = () => { const p = L.PRESETS.find(x => x.name === b.dataset.preset); addAndHandoff({ id: uid(), ...p }); });
   document.querySelectorAll('[data-del]').forEach(b => b.onclick = async () => { const c = conn(b.dataset.del); if (!(await ask(`「${c.name}」 연결을 지울까요? (이미 넣은 내역은 남아요)`))) return; S.settings.connections = cs.filter(x => x.id !== c.id); await saveSettings(); hub(); });
-  document.querySelectorAll('[data-muse]').forEach(b => b.onclick = () => handoff(conn(b.dataset.muse)));
+  document.querySelectorAll('[data-muse]').forEach(b => b.onclick = () => { const c = conn(b.dataset.muse); c.status === 'connected' ? handoff(c) : addAndHandoff(c); });
   $('#btnAddConn').onclick = addConn;
 }
 function addConn() {
@@ -528,7 +564,7 @@ function addConn() {
       <label class="f" for="c-type">종류</label><select class="i" id="c-type">${Object.entries(L.CONN_TYPES).map(([k, T]) => `<option value="${k}" ${k === n.type ? 'selected' : ''}>${T.icon} ${T.label}</option>`).join('')}</select>
       ${n.type === 'shop' ? `<label class="f">이 쇼핑몰은</label><div class="seg" id="c-side"><button aria-pressed="${n.side === 'expense'}" data-v="expense">물건을 사는 곳 (지출)</button><button aria-pressed="${n.side === 'sales'}" data-v="sales">내가 파는 곳 (매출)</button></div>` : ''}
       ${n.side === 'sales' ? `<label class="f" for="c-st">매출 구분</label><select class="i" id="c-st">${Object.entries(L.SALES_TYPES).map(([k, v]) => `<option value="${k}" ${k === n.salesType ? 'selected' : ''}>${v}</option>`).join('')}</select>`
-        : `<label class="f" for="c-cat">기본 카테고리 (선택)</label><select class="i" id="c-cat"><option value="">Muse가 품목마다 정함</option>${cats().variable.map(c => `<option ${c === n.category ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>`}
+        : `<label class="f" for="c-cat">기본 카테고리 (선택)</label><select class="i" id="c-cat"><option value="">${AG().ga} 품목마다 정함</option>${cats().variable.map(c => `<option ${c === n.category ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>`}
       <label class="f" for="c-url">사이트 주소 (선택)</label><input class="i" id="c-url" placeholder="https://" value="${esc(n.url || '')}">
       <button class="btn" style="margin-top:14px" id="c-save">추가</button>`);
     const sync = () => { n.name = $('#c-name').value.trim(); n.url = $('#c-url').value.trim(); if ($('#c-st')) n.salesType = $('#c-st').value; if ($('#c-cat')) n.category = $('#c-cat').value; };
@@ -539,7 +575,7 @@ function addConn() {
       if (n.url && !/^https?:\/\//.test(n.url)) n.url = 'https://' + n.url;
       const c = { id: uid(), name: n.name, type: n.type, side: n.side, url: n.url || '' };
       if (n.side === 'sales') c.salesType = n.salesType; else if (n.category) c.category = n.category;
-      S.settings.connections.push(c); await saveSettings(); closeDialog(); toast(`「${c.name}」 연결을 추가했어요`); hub();
+      closeDialog(); addAndHandoff(c);
     };
   };
   render();
@@ -569,7 +605,7 @@ function analysis() {
 
 // ───────── 설정: 가게·연결·고정비·카테고리·결제·알림·백업·내보내기 한곳에 ─────────
 function settings() {
-  if (BY === 'muse') return view('<h2>설정</h2><div class="notice">Muse 입력 모드에서는 설정을 바꿀 수 없어요. 연결·고정비·카테고리는 사장님이 바꿔요.</div>');
+  if (BY === 'muse') return view('<h2>설정</h2><div class="notice">에이전트 입력 모드에서는 설정을 바꿀 수 없어요. 연결·고정비·카테고리는 사장님이 바꿔요.</div>');
   const s = S.settings, C = cats();
   view(`<h2>설정</h2>
     <a class="alert" href="#help" style="text-decoration:none;color:inherit">🐱<span><b>처음 사용하세요?</b><br><span class="small">가게콕핏2 쓰는 법 · 달력 · 마감 · 영수증 · 에이전트에게 맡기기</span></span></a>
@@ -602,6 +638,7 @@ function settings() {
     <div class="card small">가게콕핏2 앱 안에는 AI가 없어요. 수집·입력·분류는 Muse(또는 Pickle) 에이전트가 앱 밖에서 하고, 사장님은 확인만 해요.
       <label class="f">쓰는 에이전트</label><div class="seg" id="s-ag">${Object.entries(AGENTS).map(([k, a]) => `<button aria-pressed="${k === s.agent}" data-sag="${k}">${a.name}</button>`).join('')}</div>
       <label class="row" style="margin-top:10px;gap:8px"><input type="checkbox" id="s-auto" ${s.autoAccept ? 'checked' : ''}><span class="grow"><b>에이전트 항목 자동 수락</b> (확인 없이 바로 장부에 넣기) · 기본 꺼짐</span></label>
+      <label class="row" style="margin-top:6px;gap:8px"><input type="checkbox" id="s-tip" ${s.hideShareTip ? '' : 'checked'}><span class="grow">AI에게 시키기 전에 안내 팝업 보기</span></label>
       <div style="margin-top:10px">입력함: ${s.inbox && s.inbox.expiresAt > Date.now() ? `<code>${esc(ORIGIN)}?inbox=${esc(s.inbox.code)}</code> · ${fmtTime(s.inbox.expiresAt)}까지 <button class="btn line sm" id="s-ib-close">입력함 닫기</button>` : '없음 (맡기기를 누르면 24시간짜리가 생겨요)'}</div>
       <div style="margin-top:6px"><a href="#agent">🤖 AI 에이전트가 해야 할 일</a> · 사장님 브라우저를 같이 쓰는 에이전트용 입력 주소: <code>${esc(ORIGIN)}?by=muse</code></div></div>
 
@@ -629,6 +666,7 @@ function settings() {
     } catch (err) { toast('가져오기 실패: ' + err.message); }
   };
   document.querySelectorAll('[data-sag]').forEach(b => b.onclick = () => { s.agent = b.dataset.sag; ss(); });
+  $('#s-tip').onchange = e => { s.hideShareTip = !e.target.checked; ss(); };
   $('#s-auto').onchange = async e => { s.autoAccept = e.target.checked; if (s.autoAccept) await refreshInbox(); ss(s.autoAccept ? '자동 수락을 켰어요. 에이전트 항목이 바로 장부에 들어가요' : '자동 수락을 껐어요'); };
   $('#s-ib-close') && ($('#s-ib-close').onclick = async () => { try { await DB.closeInbox(s.inbox.code); } catch (e) { console.warn(e); } s.inbox = null; ss('입력함을 닫았어요. 그 주소로는 더 못 넣어요'); });
   $('#s-out').onclick = async () => { await DB.signOutAll(); location.hash = ''; location.reload(); };
@@ -660,10 +698,21 @@ function editFixed(f) {
 }
 
 // ───────── 📥 에이전트 입력함: 사장님 쪽 ─────────
+// 입력함을 읽고: 출처(conn)가 붙은 항목이 오면 그 연결을 '연결됨' + 마지막 활동 시간으로. 연결 확인(ping)은 표시만 하고 지운다.
 async function refreshInbox() {
-  if (BY === 'muse') return;
-  try { S.inbox = await DB.myInboxItems(); } catch (e) { console.warn('inbox', e); return; }
+  if (BY === 'muse') return false;
+  let items; try { items = await DB.myInboxItems(); } catch (e) { console.warn('inbox', e); return false; }
+  let changed = false;
+  for (const it of items) {
+    const c = conn(it.conn), at = tsMs(it.createdAt) || Date.now();
+    if (c && (c.status !== 'connected' || at > (c.lastAgentAt || 0))) { c.status = 'connected'; c.lastAgentAt = Math.max(c.lastAgentAt || 0, at); changed = true; }
+  }
+  if (changed) await saveSettings();
+  for (const it of items.filter(x => x.kind === 'ping')) await DB.delInboxItem(it.inbox, it.id).catch(e => console.warn(e));
+  const before = S.inbox.length;
+  S.inbox = items.filter(x => x.kind !== 'ping');
   if (S.settings.autoAccept && S.inbox.length) { const n = S.inbox.length; for (const it of [...S.inbox]) await acceptInbox(it); toast(`에이전트 항목 ${n}건을 자동으로 장부에 넣었어요`); }
+  return changed || S.inbox.length !== before;
 }
 function inboxEntry(it) {
   const sales = it.kind === 'sales', c = conn(it.conn);
@@ -717,14 +766,23 @@ async function inboxPage() {
              <label class="f" for="ib-cat">카테고리</label><select class="i" id="ib-cat"><option value="">선택</option>${(f.scope === 'personal' ? C.personal : [...C.variable, ...C.fixed]).map(c => `<option ${c === f.category ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>`}
         <label class="f" for="ib-amount">금액 (원)</label><input class="i" id="ib-amount" inputmode="numeric" value="${esc(f.amount)}" placeholder="0">
         <label class="f" for="ib-memo">메모 (품목·출처, 200자까지)</label><input class="i" id="ib-memo" maxlength="200" value="${esc(f.memo)}" placeholder="예: 양파 10kg / 토스포스 일별 리포트">
-        <button class="btn" style="margin-top:12px" id="ib-put">입력함에 넣기</button></div>
+        <button class="btn" style="margin-top:12px" id="ib-put">입력함에 넣기</button>
+        <button class="btn line" style="margin-top:8px" id="ib-ping">🔗 연결 확인 (숫자 없이 「접속됐어요」만 알리기)</button>
+        <div class="muted small">출처를 고르고 누르면 사장님 앱의 그 연결이 「연결됨」으로 바뀌어요. 실제로 그 화면에 접속했을 때만 누르세요.</div></div>
       <h3>이 입력함에 들어 있는 것 (${items.length}건, 사장님 확인 전)</h3>
-      <div class="card list">${items.map(it => `<div class="it"><div class="d">${md(it.date)}</div><div class="c"><b>${esc(it.kind === 'sales' ? (L.SALES_TYPES[it.salesType] || '') + ' 매출' : it.category)}</b><small>${esc([it.source, it.memo].filter(Boolean).join(' · '))}</small></div><div class="a">${won(it.amount)}</div></div>`).join('') || '<div class="muted small">아직 없어요.</div>'}</div>`);
+      <div class="card list">${items.map(it => `<div class="it"><div class="d">${md(it.date)}</div><div class="c"><b>${esc(it.kind === 'ping' ? '🔗 연결 확인' : it.kind === 'sales' ? (L.SALES_TYPES[it.salesType] || '') + ' 매출' : it.category)}</b><small>${esc([it.source, it.memo].filter(Boolean).join(' · '))}</small></div><div class="a">${it.kind === 'ping' ? '' : won(it.amount)}</div></div>`).join('') || '<div class="muted small">아직 없어요.</div>'}</div>`);
     const sync = () => { f.date = $('#ib-date').value; f.conn = $('#ib-source').value; f.amount = $('#ib-amount').value; f.memo = $('#ib-memo').value;
       if ($('#ib-stype')) f.salesType = $('#ib-stype').value; if ($('#ib-cat')) f.category = $('#ib-cat').value; };
     document.querySelectorAll('#ib-kind button').forEach(b => b.onclick = () => { sync(); f.kind = b.dataset.k; f.conn = ''; render(); });
     document.querySelectorAll('#ib-scope button').forEach(b => b.onclick = () => { sync(); f.scope = b.dataset.s; f.category = f.scope === 'personal' ? '생활비' : ''; render(); });
     $('#ib-source').onchange = () => { const c = conns.find(x => x.id === $('#ib-source').value); if (c?.salesType && $('#ib-stype')) $('#ib-stype').value = c.salesType; if (c?.category && $('#ib-cat') && !$('#ib-cat').value) $('#ib-cat').value = c.category; };
+    $('#ib-ping').onclick = async () => {
+      sync(); const c = conns.find(x => x.id === f.conn);
+      if (!c) return toast('어느 곳에 접속했는지 출처를 골라 주세요');
+      const item = { id: uid(), date: TODAY(), kind: 'ping', scope: 'store', category: '', salesType: '', amount: 0, conn: c.id, source: c.name, memo: '연결 확인' };
+      try { await DB.agentPut(INBOX, item); } catch (e) { return toast('알리지 못했어요: ' + (e.code || e.message)); }
+      box.items.push(item); toast(`「${c.name}」 연결을 알렸어요`); render();
+    };
     $('#ib-put').onclick = async () => {
       sync();
       const amount = Number(String(f.amount).replace(/[^\d]/g, '')) || 0, c = conns.find(x => x.id === f.conn);
@@ -733,7 +791,7 @@ async function inboxPage() {
       if (f.kind === 'expense' && !f.category) return toast('카테고리를 골라 주세요');
       const item = { id: uid(), date: f.date, kind: f.kind, scope: f.kind === 'sales' ? 'store' : f.scope, category: f.kind === 'sales' ? L.SALES_TYPES[f.salesType] : f.category,
         salesType: f.kind === 'sales' ? f.salesType : '', amount, conn: c ? c.id : '', source: c ? c.name : '', memo: f.memo.trim().slice(0, 200) };
-      const dup = box.items.find(x => x.date === item.date && x.kind === item.kind && x.amount === item.amount && (x.conn || '') === item.conn);
+      const dup = box.items.find(x => x.kind !== 'ping' && x.date === item.date && x.kind === item.kind && x.amount === item.amount && (x.conn || '') === item.conn);
       if (dup && !(await ask(`같은 날·같은 출처·같은 금액(${won(amount)})이 이미 있어요. 그래도 넣을까요?`, '그래도 넣기'))) return;
       try { await DB.agentPut(INBOX, item); } catch (e) { return toast('넣지 못했어요: ' + (e.code || e.message)); }
       box.items.push(item); f.amount = ''; f.memo = ''; toast('넣었어요 · 사장님 확인 대기'); render();

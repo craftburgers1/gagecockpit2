@@ -66,7 +66,7 @@ const INBOX_KEY = code => 'gc2_inbox_' + code;
 export async function createInbox(conns, hours = 24) {
   const code = Array.from(crypto.getRandomValues(new Uint8Array(12)), b => 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[b % 32]).join('');
   const expiresAt = Date.now() + hours * 3600e3;
-  if (!useFb()) { local.set(INBOX_KEY(code), { meta: { expiresAt, closed: false, conns, local: true }, items: {} }); return { code, expiresAt }; }
+  if (!useFb()) { local.set(INBOX_KEY(code), { meta: { expiresAt, closed: false, conns, local: true }, items: {} }); return { code, expiresAt, local: true }; }
   await fb.F.setDoc(fb.F.doc(fb.db, 'inboxes', code), { uid, expiresAt: fb.F.Timestamp.fromMillis(expiresAt), closed: false, conns });
   return { code, expiresAt };
 }
