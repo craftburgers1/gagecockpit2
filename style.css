@@ -120,7 +120,7 @@ table.j td.n { text-align: right; white-space: nowrap; }
 .done { color: var(--plus); }
 #login { min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 24px; text-align: center; }
 #login img { width: 96px; height: 96px; border-radius: 26px; }
-#login b { font-family: var(--cute); font-size: 32px; font-weight: 400; }
+#login > b { font-family: var(--cute); font-size: 32px; font-weight: 400; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
 
 /* v2.1 — 빠른 안내 링크 */
