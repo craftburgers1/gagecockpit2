@@ -1,5 +1,5 @@
 // 가게콕핏2 — 계산 규칙(화면과 무관한 순수 함수). test.mjs 가 이 파일을 검사한다.
-export const VERSION = '2.3.0'; // 버전은 여기 한 곳만. 모든 화면이 이 값을 읽는다.
+export const VERSION = '2.3.1'; // 버전은 여기 한 곳만. 모든 화면이 이 값을 읽는다.
 
 export const SALES_TYPES = { hall: '홀', takeout: '포장', delivery: '배달', shop: '쇼핑' };
 

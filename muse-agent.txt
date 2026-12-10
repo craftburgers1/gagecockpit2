@@ -1,6 +1,6 @@
 [EN summary] Instructions for AI agents (Muse, Pickle, ...) working for an owner who uses StoreCockpit 2 (가게콕핏2), https://craftburgers1.github.io/gagecockpit2/ . The app has NO built-in AI. Read the screen section '🤖 AI 에이전트가 해야 할 일' (#agent). Enter data through the write-only agent inbox URL the owner sends (?inbox=CODE, no login, expires in ~24h; the owner confirms each item before it reaches the ledger; when you first reach a vendor screen, press [연결 확인] for that source so the owner's app shows it as connected) or, if you share the owner's logged-in browser, via ?by=muse. Only today's/yesterday's transactions, check for duplicates first, never invent numbers, never edit/delete existing items or change settings, keep store vs personal apart, never record bank/card/loan/insurance/investment amounts as store sales or expenses, never ask for or type passwords. Read-only search URL (owner's browser): #search?q=&kind=sales|expense&cat=&scope=store|personal&from=YYYY-MM-DD&to=YYYY-MM-DD.
 
-가게콕핏2 — AI 에이전트 지침 (v2.3.0)
+가게콕핏2 — AI 에이전트 지침 (v2.3.1)
 
 🤖 AI 에이전트가 해야 할 일
 
@@ -70,7 +70,7 @@
 
 6. 검색 (읽기만)
 
-사장님 브라우저를 같이 쓰는 에이전트는 검색 주소로 장부를 찾아볼 수 있다: https://craftburgers1.github.io/gagecockpit2/#search?q=품목&kind=expense&cat=식자재&scope=store&from=2026-12-01&to=2026-12-31 (q = 품목·메모 낱말, kind = sales 매출 / expense 매입·지출, scope = store 가게 / personal 개인, 날짜는 YYYY-MM-DD, 필요 없는 칸은 빼도 된다). 결과 화면에 건수·합계·품목별 합계가 나온다. 장부의 각 기록에는 검색용 낱말 목록(kw)도 함께 저장된다. 입력함 주소로는 장부를 볼 수 없다.
+사장님 브라우저를 같이 쓰는 에이전트는 검색 주소로 장부를 찾아볼 수 있다: https://craftburgers1.github.io/gagecockpit2/?by=muse#search?q=품목&kind=expense&cat=식자재&scope=store&from=2026-12-01&to=2026-12-31 (q = 품목·메모 낱말, kind = sales 매출 / expense 매입·지출, scope = store 가게 / personal 개인, 날짜는 YYYY-MM-DD, 필요 없는 칸은 빼도 된다). 결과 화면에 건수·합계·품목별 합계가 나온다. 장부의 각 기록에는 검색용 낱말 목록(kw)도 함께 저장된다. 입력함 주소로는 장부를 볼 수 없다.
 
 7. 처음 만난 사장님께
 
