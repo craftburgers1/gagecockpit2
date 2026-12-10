@@ -1,5 +1,5 @@
 // 가게콕핏2 — 계산 규칙(화면과 무관한 순수 함수). test.mjs 가 이 파일을 검사한다.
-export const VERSION = '2.0.0'; // 버전은 여기 한 곳만. 모든 화면이 이 값을 읽는다.
+export const VERSION = '2.1.0'; // 버전은 여기 한 곳만. 모든 화면이 이 값을 읽는다.
 
 export const SALES_TYPES = { hall: '홀', takeout: '포장', delivery: '배달', shop: '쇼핑' };
 
@@ -150,4 +150,21 @@ export function toCSV(entries, connName) {
     e.kind === 'sales' ? SALES_TYPES[e.salesType] || '홀' : e.category, e.scope === 'personal' ? '개인' : '가게', e.amount, e.pay || '',
     connName(e.conn), e.memo, e.status === 'confirmed' ? '확정' : '확인 대기', e.by === 'muse' ? 'Muse' : '사장님']);
   return '﻿' + [head, ...rows].map(r => r.map(q).join(',')).join('\n');
+}
+
+// 달력 칸에 들어갈 짧은 금액: 1만 이상은 '83만'·'2.3만', 그 아래는 '9,500'
+export function compactWon(n) {
+  const a = Math.abs(Math.round(Number(n) || 0));
+  if (a < 10000) return a.toLocaleString('ko-KR');
+  const m = a / 10000;
+  return (m < 10 ? Math.round(m * 10) / 10 : Math.round(m)).toLocaleString('ko-KR') + '만';
+}
+
+// 월 달력: 일요일 시작, 앞뒤 빈칸은 null, 7칸씩
+export function monthGrid(ym) {
+  const [y, m] = ym.split('-').map(Number);
+  const lead = new Date(y, m - 1, 1).getDay(), dim = daysIn(ym);
+  const cells = Array(lead).fill(null).concat(Array.from({ length: dim }, (_, i) => `${ym}-${String(i + 1).padStart(2, '0')}`));
+  while (cells.length % 7) cells.push(null);
+  return cells;
 }

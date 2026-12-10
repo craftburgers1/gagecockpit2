@@ -39,4 +39,10 @@ assert.equal(f.expense, 50000 / 10 * 31 + 1500000);
 
 // 매출 합계는 구분 기준
 assert.deepEqual(L.salesByType(E.filter(e => e.status === 'confirmed')), { hall: 300000 });
+// 달력
+assert.equal(L.compactWon(830000), '83만');
+assert.equal(L.compactWon(23000), '2.3만');
+assert.equal(L.compactWon(9500), '9,500');
+const g = L.monthGrid('2026-12'); // 12/1 은 화요일
+assert.equal(g[2], '2026-12-01'); assert.equal(g.length % 7, 0); assert.equal(g.filter(Boolean).length, 31);
 console.log('ok — 모든 점검 통과');
