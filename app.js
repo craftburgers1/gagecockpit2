@@ -52,7 +52,7 @@ async function boot() {
   else if (!DB.hasFirebase) showLogin();
 }
 function showLogin() { $('#login').classList.remove('hidden'); $('#app').classList.add('hidden'); }
-let started = false;
+let started = false, launched = false;
 async function start() {
   $('#login').classList.add('hidden'); $('#app').classList.remove('hidden');
   const d = await DB.loadAll();
@@ -64,7 +64,9 @@ async function start() {
   $('#hdrMode').textContent = DB.modeLabel();
   if (!started) { started = true; addEventListener('hashchange', route); setInterval(checkNotify, 60000);
     addEventListener('visibilitychange', async () => { if (document.visibilityState === 'visible' && !$('#dlg').open) { if (await refreshInbox()) route(); } }); }
-  if (!location.hash && BY !== 'muse') history.replaceState(null, '', '#gate'); // 앱에 들어오면 연결 상태 화면부터
+  // 새로 실행하면 남아 있던 해시(#receipts 등, 휴대폰이 복원한 마지막 화면)는 무시하고 늘 연결 상태 화면부터. 에이전트 모드(?by=muse)만 예외
+  if (!launched && BY !== 'muse') history.replaceState(null, '', location.pathname + location.search + '#gate');
+  launched = true;
   route();
 }
 // 이번 달 고정비를 템플릿에서 한 번만 만든다(정해진 id라 중복 없음)
@@ -952,7 +954,7 @@ function searchView() {
       ${items.length ? `<div class="muted small" style="margin-top:8px">품목별 많이 쓴 순</div>${items.map(([w, v]) => `<div class="row"><button class="ib" data-item="${esc(w)}">${esc(w)}</button><div class="grow"></div><span>${won(v)}</span></div>`).join('')}` : ''}</div>
     <div class="card list">${res.slice(0, 200).map(itemRow).join('') || '<div class="muted">찾는 기록이 없어요.</div>'}</div>
     ${res.length > 200 ? '<div class="muted small">처음 200건만 보여요. 조건을 좁혀 보세요.</div>' : ''}
-    <div class="muted small" style="margin-top:8px">이 검색 주소를 그대로 열면 같은 결과가 나와요(에이전트용): <code>${esc(ORIGIN + location.hash)}</code></div>`);
+    <div class="muted small" style="margin-top:8px">이 검색 주소를 그대로 열면 같은 결과가 나와요(에이전트용): <code>${esc(ORIGIN + "?by=muse" + location.hash)}</code></div>`);
   $('#sgo').onclick = () => set({ q: $('#sq').value.trim() });
   $('#sq').onkeydown = e => { if (e.key === 'Enter') set({ q: $('#sq').value.trim() }); };
   document.querySelectorAll('[data-sk]').forEach(b => b.onclick = () => set({ kind: b.dataset.sk }));
