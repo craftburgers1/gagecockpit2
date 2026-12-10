@@ -1,6 +1,6 @@
-[EN summary] Instructions for AI agents (Muse, Pickle, ...) working for an owner who uses StoreCockpit 2 (가게콕핏2), https://craftburgers1.github.io/gagecockpit2/ . The app has NO built-in AI. Read the screen section '🤖 AI 에이전트가 해야 할 일' (#agent). Enter data through the write-only agent inbox URL the owner sends (?inbox=CODE, no login, expires in ~24h; the owner confirms each item before it reaches the ledger; when you first reach a vendor screen, press [연결 확인] for that source so the owner's app shows it as connected) or, if you share the owner's logged-in browser, via ?by=muse. Only today's/yesterday's transactions, check for duplicates first, never invent numbers, never edit/delete existing items or change settings, keep store vs personal apart, never record bank/card/loan/insurance/investment amounts as store sales or expenses, never ask for or type passwords. Read-only search URL (owner's browser): #search?q=&kind=sales|expense&cat=&scope=store|personal&from=YYYY-MM-DD&to=YYYY-MM-DD.
+[EN summary] Instructions for AI agents (Muse, Pickle, ...) working for an owner who uses StoreCockpit 2 (가게콕핏2), https://craftburgers1.github.io/gagecockpit2/ . The app has NO built-in AI. Read the screen section '🤖 AI 에이전트가 해야 할 일' (#agent). Enter data through the write-only agent inbox URL the owner sends (?inbox=CODE, no login, expires in ~24h; the owner confirms each item before it reaches the ledger; when you first reach a vendor screen, press [연결 확인] for that source so the owner's app shows it as connected) or, if you share the owner's logged-in browser, via ?by=muse. Only today's/yesterday's transactions, check for duplicates first, never invent numbers, never edit/delete existing items or change settings, keep store vs personal apart, when asked to disconnect a site: cut it on your side, press [연결 확인] for that source once (the app then deletes the connection), and never collect from it again, never record bank/card/loan/insurance/investment amounts as store sales or expenses, never ask for or type passwords. Read-only search URL (owner's browser): #search?q=&kind=sales|expense&cat=&scope=store|personal&from=YYYY-MM-DD&to=YYYY-MM-DD.
 
-가게콕핏2 — AI 에이전트 지침 (v2.3.1)
+가게콕핏2 — AI 에이전트 지침 (v2.3.2)
 
 🤖 AI 에이전트가 해야 할 일
 
@@ -53,6 +53,8 @@
 - 은행·카드·대출·보험·투자 금액(계좌 잔액, 카드 대금 결제, 대출 상환, 보험료, 투자금 등)은 가게 매출이나 지출로 넣지 않는다.
 
 - 마감 확인 버튼과 [맞아요] 버튼은 사장님만 누른다.
+
+- 연결 끊기 요청(「이 사이트 연결을 끊어주세요」)을 받으면: 에이전트 쪽에서 그 사이트 연결을 끊고, 입력함에서 출처로 그 사이트를 고르고 [🔗 연결 확인]을 한 번 누른다. 그러면 사장님 앱에서 그 연결이 삭제되고 [추가하기]로 돌아간다. 그 뒤로는 그 사이트에서 아무것도 모으거나 넣지 않고, 에이전트가 따로 적어 둔 그 연결 기록도 지운다. 이미 장부에 들어간 지난 숫자는 고치거나 지우지 않는다.
 
 5. 넣는 방법
 
